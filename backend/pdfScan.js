@@ -1,6 +1,5 @@
 // Модуль сканирования и парсинга банковских выписок (Kaspi Bank)
 
-// 1. Определение банка
 function identifyBank(docItems) {
   let bank = 'не определен';
   const bankSearch = docItems.find((item) =>
@@ -37,7 +36,7 @@ function parseMoneyToNumber(str) {
   return parseFloat(cleanStr) || 0;
 }
 
-// 3. Форматирование денег для обратной совместимости
+
 function formatMoney(val) {
   if (!val) return null;
   return String(val)
@@ -47,7 +46,7 @@ function formatMoney(val) {
     .trim();
 }
 
-// 4. Парсинг даты для JS / MongoDB
+
 function parseDate(dateStr) {
   if (!dateStr) return new Date();
   const [day, month, shortYear] = dateStr.split('.');
@@ -55,7 +54,7 @@ function parseDate(dateStr) {
   return new Date(Date.UTC(Number(fullYear), Number(month) - 1, Number(day)));
 }
 
-// 5. Интеллектуальная трансформация категорий по операции, деталям (комментарию) и знаку суммы
+
 function categoryTransform(bankCategory, commentary = '', amount = 0) {
   const opLower = String(bankCategory || '').toLowerCase().trim();
   const detLower = String(commentary || '').toLowerCase().trim();
@@ -87,7 +86,7 @@ function categoryTransform(bankCategory, commentary = '', amount = 0) {
     return 'income';
   }
 
-  // 2. Отрицательные суммы — РАСХОДЫ (никогда не могут быть пополнением/доходами/зарплатой)
+
   if (opLower.includes('сняти') || detLower.includes('снятие')) {
     return 'withdrawal';
   }
@@ -103,7 +102,7 @@ function categoryTransform(bankCategory, commentary = '', amount = 0) {
     return 'transfers';
   }
 
-  // Покупки / Платежи / Разное — определение по деталям (наименованию контрагента)
+
   if (
     detLower.match(
       /аптек|фарм|медсервис|лекарств|клиник|медицин|стоматолог|здоров/
@@ -111,7 +110,7 @@ function categoryTransform(bankCategory, commentary = '', amount = 0) {
   ) {
     return 'pharmacy';
   }
-  // Транспорт: Такси (Yandex Go, Uber, InDrive), автобусы, проезд (Avtobys, Onay, билеты)
+
   if (
     detLower.match(
       /yandex\.?go|яндекс.*такси|uber|такси|диди|indrive|автобус|avtobys|onay|онай|транспорт|проезд|билет/
@@ -174,7 +173,7 @@ function categoryTransform(bankCategory, commentary = '', amount = 0) {
     return 'shopping';
   }
 
-  // Если операция «Покупка», но конкретный магазин не попал в список выше (напр. ИП)
+ 
   if (opLower.includes('покупк')) {
     return 'products';
   }
@@ -182,9 +181,9 @@ function categoryTransform(bankCategory, commentary = '', amount = 0) {
   return 'others';
 }
 
-// 6. Построчный парсинг строк таблицы выписки Kaspi (исключает сдвиг колонок)
+
 function parseKaspiPageRows(pageItems, pageNum) {
-  // На странице 2 пропускаем верхнюю сводку (заголовок таблицы Дата/Сумма/Операция/Детали на y ≈ 334)
+  
   const maxY = pageNum === 2 ? 330 : 800;
   const minY = 40;
 
@@ -230,7 +229,7 @@ function parseKaspiPageRows(pageItems, pageNum) {
       let op = opItem ? opItem.str : '';
       let details = detailItems.map((it) => it.str).join(' ');
 
-      // Проверяем последующие строки на перенос длинных названий (без даты и суммы)
+     
       let nextIdx = r + 1;
       while (nextIdx < yGroups.length) {
         const nextGroup = yGroups[nextIdx];
@@ -274,7 +273,7 @@ function parseKaspiPageRows(pageItems, pageNum) {
   return rows;
 }
 
-// Функции для обратной совместимости со старыми модулями
+
 function findDateByOccurrence(items, target) {
   const datePattern = /\d{2}\.\d{2}\.\d{2}/;
   let count = 0;
