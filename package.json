@@ -1,0 +1,27 @@
+{
+  "name": "fin-tracker-v2-kaspi",
+  "version": "1.0.0",
+  "description": "Большой проект анализа транзакций пользователя KASPI",
+  "homepage": "https://github.com/emblessed/balance_kaspi#readme",
+  "bugs": {
+    "url": "https://github.com/emblessed/balance_kaspi/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/emblessed/balance_kaspi.git"
+  },
+  "type": "commonjs",
+  "main": "index.js",
+  "scripts": {
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install",
+    "install:back": "npm --prefix backend install",
+    "install:front": "npm --prefix frontend install",
+    "dev": "concurrently -n BACK,FRONT -c cyan,green \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
+    "dev:back": "npm --prefix backend run dev",
+    "dev:front": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5"
+  }
+}
