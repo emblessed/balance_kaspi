@@ -24,6 +24,7 @@ const highestLayerStyle: CSSProperties = {
 type CurrentUser = {
   fullname?: string;
   login?: string;
+  username?: string;
   email?: string;
   avatarUrl?: string;
 };
@@ -44,7 +45,7 @@ const initialFamilyStatus: FamilyStatus = {
 };
 
 const getDisplayName = (user?: CurrentUser) => {
-  return user?.fullname?.trim() || user?.login?.trim() || user?.email?.trim() || 'Профиль';
+  return user?.login?.trim() || user?.username?.trim() || user?.email?.trim() || 'Профиль';
 };
 
 const Header: React.FC<HeaderProps> = ({ userName = 'Профиль', defaultMenuOpen = false }) => {

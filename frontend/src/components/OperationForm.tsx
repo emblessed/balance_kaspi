@@ -16,6 +16,8 @@ type CreatedTransaction = {
 
 type OperationFormProps = {
   onCreated?: (transaction: CreatedTransaction) => void;
+  onClose?: () => void;
+  inDrawer?: boolean;
 };
 
 const categoryOptions = [
@@ -40,7 +42,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const getDefaultCategory = (type: OperationType) =>
   type === 'income' ? 'salary' : 'products';
 
-const OperationForm: React.FC<OperationFormProps> = ({ onCreated }) => {
+const OperationForm: React.FC<OperationFormProps> = ({ onCreated, onClose, inDrawer = false }) => {
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('0');
   const [type, setType] = useState<OperationType>('income');
@@ -140,60 +142,24 @@ const OperationForm: React.FC<OperationFormProps> = ({ onCreated }) => {
   };
 
 
-  // Вызов функции для очистки всех операций
-
-    const handleClearAll = async () => {
-    const confirmed = window.confirm("Удалить все операции из списка?");
-
-    if (!confirmed) {
-      return;
-    }
-
-    const token = localStorage.getItem("token");
-
-    if (!token) {
-      setNotice("Сессия не найдена. Войдите в аккаунт заново.");
-      return;
-    }
-
-    try {
-      const response = await fetch(`${API_URL}/api/transactions/clear`, {
-        method: "DELETE",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      if (!response.ok) {
-        const errorResult = await response.json().catch(() => null);
-        throw new Error(errorResult?.message || "Не удалось очистить список");
-      }
-
-      const result = await response.json();
-
-      setNotice(`Удалено операций: ${result.deletedCount || 0}`);
-
-      window.dispatchEvent(
-        new CustomEvent("transactions:changed", {
-          detail: { cleared: true },
-        }),
-      );
-    } catch (error) {
-      setNotice(
-        error instanceof Error ? error.message : "Не удалось очистить список",
-      );
-    }
-  };
-
-
-  
-
   return (
-    <section className="panel operation-form">
-      <h2 className="operation-form__title">Новая операция</h2>
-      
-      
+    <section className={`operation-form ${inDrawer ? 'operation-form--drawer' : 'panel'}`}>
+      <div className="operation-form__header">
+        <div>
+          <span className="operation-form__eyebrow">Ручной учёт</span>
+          <h2 className="operation-form__title">Новая операция</h2>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            className="drawer-close-button"
+            onClick={onClose}
+            aria-label="Закрыть панель"
+          >
+            ×
+          </button>
+        )}
+      </div>
 
       <form className="operation-form__form" onSubmit={handleSubmit}>
         <div className="operation-form__fields">
@@ -257,16 +223,16 @@ const OperationForm: React.FC<OperationFormProps> = ({ onCreated }) => {
 
         {notice && <p className="operation-form__notice">{notice}</p>}
 
-        <button className="operation-form__submit" type="submit" disabled={isSaving}>
-          + {isSaving ? 'Добавляем...' : 'Добавить операцию'}
-        </button>
-        <button
-          className="operation-form__clear"
-          type="button"
-          onClick={handleClearAll}
-        >
-          Очистить список
-        </button>
+        <div className="operation-form__actions">
+          {onClose && (
+            <button type="button" className="secondary-button" onClick={onClose}>
+              Отмена
+            </button>
+          )}
+          <button className="operation-form__submit" type="submit" disabled={isSaving}>
+            + {isSaving ? 'Добавляем...' : 'Добавить операцию'}
+          </button>
+        </div>
       </form>
     </section>
   );

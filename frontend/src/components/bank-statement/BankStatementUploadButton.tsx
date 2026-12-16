@@ -1,10 +1,37 @@
 import { useId, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 
-type UploadResult = {
+export type UploadResult = {
   count?: number;
+  addedCount?: number;
+  skippedCount?: number;
+  totalParsed?: number;
   message?: string;
   [key: string]: unknown;
 };
+
+export function formatStatementUploadNotice(result?: UploadResult): string {
+  if (!result) return 'PDF-выписка обработана';
+
+  const added =
+    typeof result.addedCount === 'number'
+      ? result.addedCount
+      : typeof result.count === 'number'
+        ? result.count
+        : null;
+  const skipped = typeof result.skippedCount === 'number' ? result.skippedCount : 0;
+
+  if (added !== null) {
+    if (added === 0 && skipped > 0) {
+      return `Новых операций не найдено: пропущено дублей — ${skipped}`;
+    }
+    if (skipped > 0) {
+      return `Выписка обработана: добавлено новых операций — ${added}, пропущено дублей — ${skipped}`;
+    }
+    return `Выписка обработана: добавлено новых операций — ${added}`;
+  }
+
+  return result.message || 'PDF-выписка обработана';
+}
 
 type BankStatementUploadButtonProps = {
   label?: string;
@@ -71,13 +98,26 @@ export function BankStatementUploadButton({
         throw new Error(result.message || 'Ошибка обработки файла');
       }
 
-      window.dispatchEvent(new Event('transactions:changed'));
+      setIsUploading(false);
 
-      if (scope === 'family') {
-        window.dispatchEvent(new Event('family-transactions:changed'));
+      const addedCount =
+        typeof result.addedCount === 'number'
+          ? result.addedCount
+          : typeof result.count === 'number'
+            ? result.count
+            : null;
+
+      if (addedCount !== 0) {
+        if (scope === 'family') {
+          window.dispatchEvent(new Event('family-transactions:changed'));
+        } else {
+          window.dispatchEvent(new Event('transactions:changed'));
+        }
       }
 
-      await onSuccess?.(result);
+      void Promise.resolve(onSuccess?.(result)).catch((callbackError) => {
+        console.error('Ошибка обновления после загрузки выписки:', callbackError);
+      });
     } catch (error: any) {
       console.error('Ошибка при отправке выписки:', error);
       alert(`Не удалось обработать выписку: ${error.message || 'неизвестная ошибка'}`);

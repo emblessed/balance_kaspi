@@ -39,8 +39,8 @@ type TransactionsResponse = {
 };
 
 const API_URL = import.meta.env.VITE_API_URL || window.location.origin;
-const TRANSACTIONS_FETCH_LIMIT = 200;
-const OPERATIONS_PER_PAGE = 50;
+const TRANSACTIONS_FETCH_LIMIT = 5000;
+const OPERATIONS_PER_PAGE = 30;
 
 const categoryLabels: Record<string, string> = {
   salary: "Зарплата",
@@ -341,18 +341,18 @@ const loadAllTransactions = async (
   signal: AbortSignal,
 ) => {
   const token = localStorage.getItem("token");
-  const allTransactions: ApiTransaction[] = [];
-  let page = 1;
-  let totalPages = 1;
 
-  do {
+  const fetchPage = async (pageNum: number): Promise<TransactionsResponse> => {
     const url = new URL(endpoint, API_URL);
     url.searchParams.set("dateFrom", dateFrom);
     url.searchParams.set("dateTo", dateTo);
-    url.searchParams.set("page", String(page));
+    url.searchParams.set("page", String(pageNum));
     url.searchParams.set("limit", String(TRANSACTIONS_FETCH_LIMIT));
     url.searchParams.set("sortBy", "date");
     url.searchParams.set("order", "desc");
+    if (endpoint === "/api/transactions") {
+      url.searchParams.set("includeStats", "false");
+    }
 
     const response = await fetch(url.toString(), {
       signal,
@@ -365,11 +365,27 @@ const loadAllTransactions = async (
       throw new Error("Не удалось загрузить операции");
     }
 
-    const result: TransactionsResponse = await response.json();
-    allTransactions.push(...(Array.isArray(result.data) ? result.data : []));
-    totalPages = Math.max(1, Number(result.totalPages) || 1);
-    page += 1;
-  } while (page <= totalPages);
+    return response.json();
+  };
+
+  const firstPage = await fetchPage(1);
+  const allTransactions: ApiTransaction[] = Array.isArray(firstPage.data)
+    ? [...firstPage.data]
+    : [];
+  const totalPages = Math.max(1, Number(firstPage.totalPages) || 1);
+
+  if (totalPages > 1) {
+    const extraPromises: Promise<TransactionsResponse>[] = [];
+    for (let p = 2; p <= totalPages; p += 1) {
+      extraPromises.push(fetchPage(p));
+    }
+    const extraResults = await Promise.all(extraPromises);
+    for (const res of extraResults) {
+      if (Array.isArray(res.data)) {
+        allTransactions.push(...res.data);
+      }
+    }
+  }
 
   // Сортируем собранные сырые транзакции
   allTransactions.sort((a, b) => {
@@ -857,9 +873,7 @@ function CategoryBlock({
                   <div className="analytics-category-row__top">
                     <strong>
                       {isSelected && (
-                        <span style={{ color: "#0f5685", marginRight: "6px" }}>
-                          ✓
-                        </span>
+                        <span className="category-check-mark">✓</span>
                       )}
                       {item.label}
                     </strong>

@@ -8,15 +8,12 @@ const mongoose = require('mongoose');
 const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
 const {
   identifyBank,
-  findDateByOccurrence,
   parseDate,
-  findMoney,
-  findCategory,
-  findCommentary,
   categoryTransform,
   parseKaspiPageRows,
 } = require('./pdfScan');
 
+const User = require('./models/User');
 const Transaction = require('./models/Transaction');
 const Family = require('./models/Family');
 const FamilyTransaction = require('./models/FamilyTransaction');
@@ -28,7 +25,15 @@ const transactionRoutes = require('./routes/transactions');
 dotenv.config({ path: path.resolve(__dirname, './.env') });
 
 const app = express();
-const upload = multer({ dest: 'uploads/' });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+const STANDARD_FONT_DATA_URL = path.join(
+  path.dirname(require.resolve('pdfjs-dist/package.json')),
+  'standard_fonts/'
+);
 
 app.use(cors({ origin: '*', exposedHeaders: ['Content-Disposition'] }));
 app.use(express.json());
@@ -65,29 +70,63 @@ const getUserName = (user) => {
   );
 };
 
-const normalizeFamilyTransactionResponse = (transaction, source) => {
-  const user =
-    transaction.userId && typeof transaction.userId === 'object'
-      ? transaction.userId
-      : null;
+const buildUserDtoMap = (users) => {
+  const map = new Map();
 
-  const userDto = user
-    ? {
-        id: String(user._id),
-        fullname: user.fullname || '',
-        login: user.login || '',
-        email: user.email || '',
-        name: getUserName(user),
-      }
-    : null;
+  for (let i = 0; i < users.length; i += 1) {
+    const user = users[i];
+    const id = String(user._id);
+    map.set(id, {
+      id,
+      fullname: user.fullname || '',
+      login: user.login || '',
+      email: user.email || '',
+      name: getUserName(user),
+    });
+  }
+
+  return map;
+};
+
+const normalizeFamilyTransactionResponse = (transaction, source, userDtoMap) => {
+  const rawUserId =
+    transaction.userId && typeof transaction.userId === 'object'
+      ? String(transaction.userId._id || '')
+      : String(transaction.userId || '');
+
+  const userDto = userDtoMap.get(rawUserId) || null;
 
   return {
     ...transaction,
     source,
-    userId: userDto?.id || String(transaction.userId || ''),
+    userId: userDto?.id || rawUserId,
     user: userDto,
     uploadedBy: userDto?.name || 'Участник семьи',
   };
+};
+
+const normalizeDateRange = (dateFrom, dateTo) => {
+  if (!dateFrom && !dateTo) return null;
+
+  const range = {};
+
+  if (dateFrom) {
+    const from = new Date(dateFrom);
+    if (!Number.isNaN(from.getTime())) {
+      from.setHours(0, 0, 0, 0);
+      range.$gte = from;
+    }
+  }
+
+  if (dateTo) {
+    const to = new Date(dateTo);
+    if (!Number.isNaN(to.getTime())) {
+      to.setHours(23, 59, 59, 999);
+      range.$lte = to;
+    }
+  }
+
+  return Object.keys(range).length > 0 ? range : null;
 };
 
 const getSortValue = (item, field) => {
@@ -96,7 +135,7 @@ const getSortValue = (item, field) => {
   if (value === undefined || value === null) return 0;
 
   if (field === 'date' || field === 'createdAt' || field === 'updatedAt') {
-    return new Date(value).getTime() || 0;
+    return value instanceof Date ? value.getTime() : new Date(value).getTime() || 0;
   }
 
   if (typeof value === 'number') {
@@ -228,22 +267,40 @@ const getCategoryLimitsDto = (family) => {
   return normalizeCategoryLimits(family?.categoryLimits || []);
 };
 
+const formatUploadSummaryMessage = (savedCount, skippedCount, isFamily = false) => {
+  const prefix = isFamily ? 'Семейная выписка обработана' : 'Выписка обработана';
+
+  if (savedCount === 0 && skippedCount > 0) {
+    return `${prefix}: новых операций нет, пропущено дублей — ${skippedCount}`;
+  }
+
+  if (skippedCount > 0) {
+    return `${prefix}: добавлено новых — ${savedCount}, пропущено дублей — ${skippedCount}`;
+  }
+
+  return `${prefix}: добавлено операций — ${savedCount}`;
+};
+
 app.post('/api/transactions/upload-pdf', auth, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ message: 'Файл не загружен' });
     }
 
-    const savedCount = await scanPdf(req.file.path, req.user.userId, {
+    const scanResult = await scanPdf(req.file.buffer, req.user.userId, {
       model: Transaction,
+      scope: 'personal',
       extraFields: {},
     });
 
     removeUploadedFile(req.file);
 
     res.status(200).json({
-      message: 'Выписка успешно обработана',
-      count: savedCount,
+      message: formatUploadSummaryMessage(scanResult.savedCount, scanResult.skippedCount, false),
+      count: scanResult.savedCount,
+      addedCount: scanResult.savedCount,
+      skippedCount: scanResult.skippedCount,
+      totalParsed: scanResult.totalParsed,
       scope: 'personal',
     });
   } catch (error) {
@@ -266,7 +323,7 @@ app.get('/api/family/transactions', auth, async (req, res) => {
     }
 
     const page = Math.max(Number(req.query.page) || 1, 1);
-    const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 200);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 5000);
     const skip = (page - 1) * limit;
 
     const allowedSortFields = [
@@ -283,47 +340,83 @@ app.get('/api/family/transactions', auth, async (req, res) => {
       : 'date';
 
     const order = req.query.order === 'asc' ? 1 : -1;
+    const dateRange = normalizeDateRange(req.query.dateFrom, req.query.dateTo);
 
     const memberIds = (family.members || [])
       .map((member) => member.user)
       .filter(Boolean);
 
-    const [personalTransactions, familyTransactions] = await Promise.all([
-      Transaction.find({
-        userId: { $in: memberIds },
-      })
-        .populate('userId', 'fullname login email')
-        .lean(),
+    const personalFilter = {
+      userId: { $in: memberIds },
+      ...(dateRange ? { date: dateRange } : {}),
+    };
 
-      FamilyTransaction.find({
-        familyId: family._id,
-      })
-        .populate('userId', 'fullname login email')
+    const familyFilter = {
+      familyId: family._id,
+      ...(dateRange ? { date: dateRange } : {}),
+    };
+
+    const [memberUsers, personalTransactions, familyTransactions] = await Promise.all([
+      User.find({ _id: { $in: memberIds } })
+        .select('fullname login email')
         .lean(),
+      Transaction.find(personalFilter).select('-__v').lean(),
+      FamilyTransaction.find(familyFilter).select('-__v').lean(),
     ]);
 
-    const mergedTransactions = [
-      ...personalTransactions.map((transaction) =>
-        normalizeFamilyTransactionResponse(transaction, 'personal')
-      ),
-      ...familyTransactions.map((transaction) =>
-        normalizeFamilyTransactionResponse(transaction, 'family')
-      ),
-    ];
+    const userDtoMap = buildUserDtoMap(memberUsers);
+    const sortable = new Array(personalTransactions.length + familyTransactions.length);
+    let cursor = 0;
 
-    mergedTransactions.sort((a, b) => {
-      const aValue = getSortValue(a, sortBy);
-      const bValue = getSortValue(b, sortBy);
+    for (let i = 0; i < personalTransactions.length; i += 1) {
+      const normalized = normalizeFamilyTransactionResponse(
+        personalTransactions[i],
+        'personal',
+        userDtoMap
+      );
+      sortable[cursor] = {
+        dto: normalized,
+        sortKey: getSortValue(normalized, sortBy),
+        txNum: normalized.transactionNum || 0,
+      };
+      cursor += 1;
+    }
 
-      if (typeof aValue === 'string' || typeof bValue === 'string') {
-        return String(aValue).localeCompare(String(bValue), 'ru') * order;
+    for (let i = 0; i < familyTransactions.length; i += 1) {
+      const normalized = normalizeFamilyTransactionResponse(
+        familyTransactions[i],
+        'family',
+        userDtoMap
+      );
+      sortable[cursor] = {
+        dto: normalized,
+        sortKey: getSortValue(normalized, sortBy),
+        txNum: normalized.transactionNum || 0,
+      };
+      cursor += 1;
+    }
+
+    const isStringSort =
+      sortable.length > 0 && typeof sortable[0].sortKey === 'string';
+
+    sortable.sort((a, b) => {
+      if (isStringSort) {
+        return String(a.sortKey).localeCompare(String(b.sortKey), 'ru') * order;
       }
 
-      return (aValue - bValue) * order;
+      const diff = (a.sortKey - b.sortKey) * order;
+      if (diff !== 0) return diff;
+
+      return (a.txNum - b.txNum) * order;
     });
 
-    const total = mergedTransactions.length;
-    const data = mergedTransactions.slice(skip, skip + limit);
+    const total = sortable.length;
+    const sliceEnd = Math.min(skip + limit, total);
+    const data = [];
+
+    for (let i = skip; i < sliceEnd; i += 1) {
+      data.push(sortable[i].dto);
+    }
 
     res.json({
       data,
@@ -354,18 +447,23 @@ app.post('/api/family/transactions/upload-pdf', auth, upload.single('file'), asy
       return res.status(400).json({ message: 'Сначала создайте семью' });
     }
 
-    const savedCount = await scanPdf(req.file.path, req.user.userId, {
+    const scanResult = await scanPdf(req.file.buffer, req.user.userId, {
       model: FamilyTransaction,
+      scope: 'family',
       extraFields: {
         familyId: family._id,
+        fileId: null,
       },
     });
 
     removeUploadedFile(req.file);
 
     res.status(200).json({
-      message: 'Семейная выписка успешно обработана',
-      count: savedCount,
+      message: formatUploadSummaryMessage(scanResult.savedCount, scanResult.skippedCount, true),
+      count: scanResult.savedCount,
+      addedCount: scanResult.savedCount,
+      skippedCount: scanResult.skippedCount,
+      totalParsed: scanResult.totalParsed,
       scope: 'family',
       familyId: family._id,
     });
@@ -421,157 +519,336 @@ app.put('/api/family/category-limits', auth, async (req, res) => {
 });
 
 mongoose
-  .connect(process.env.MONGO_URI)
+  .connect(process.env.MONGODB_URI || process.env.MONGO_URI, {
+    compressors: ['zlib'],
+  })
   .then(() => {
     console.log('Connected to MongoDB Atlas');
   })
-  .then(() => {
-    console.log('Uploads directory sync is enabled');
-  })
   .catch((err) => console.error('Connection error:', err));
 
-async function scanPdf(filePath, userId, options = {}) {
-  const dataBuffer = new Uint8Array(fs.readFileSync(filePath));
-  const fontPath = path.join(
-    path.dirname(require.resolve('pdfjs-dist/package.json')),
-    'standard_fonts/'
-  );
+const toObjectIdIfValid = (value) => {
+  if (!value) return value;
+  if (value instanceof mongoose.Types.ObjectId) return value;
+  if (typeof value === 'string' && mongoose.Types.ObjectId.isValid(value)) {
+    return new mongoose.Types.ObjectId(value);
+  }
+  return value;
+};
+
+async function scanPdf(fileInput, userId, options = {}) {
+  const rawBuffer =
+    typeof fileInput === 'string'
+      ? await fs.promises.readFile(fileInput)
+      : fileInput;
+  const dataBuffer = new Uint8Array(rawBuffer);
 
   const loadingTask = pdfjsLib.getDocument({
     data: dataBuffer,
-    standardFontDataUrl: fontPath,
+    standardFontDataUrl: STANDARD_FONT_DATA_URL,
+    disableFontFace: true,
+    isEvalSupported: false,
+    useSystemFonts: false,
   });
 
+  let pdf = null;
+
   try {
-    const pdf = await loadingTask.promise;
-    const fullDocData = await extractAllPagesData(pdf);
+    pdf = await loadingTask.promise;
+    const pagesData = await extractPagesDataParallel(pdf);
+    const firstPageItems = pagesData[0]?.items || [];
+    const { bank: detectedBank } = identifyBank(firstPageItems);
+    const totalSaved = await aboutTransaction(pagesData, detectedBank, userId, options);
 
-// тестовый вывод ---------------------
-  //   const previewItems = fullDocData.filter((item) => item.page <= 3);
-
-  // for (const pageNum of [1, 2, 3]) {
-  //   const pageItems = previewItems.filter((item) => item.page === pageNum);
-  //   console.log('--- PAGE', pageNum, '---');
-  //   console.log(
-  //     pageItems.map((item) => ({
-  //       page: item.page,
-  //       x: Number(item.x.toFixed(2)),
-  //       y: Number(item.y.toFixed(2)),
-  //       str: item.str,
-  //     }))
-  //   );
-  // }
-
-  // console.log('--- TOTAL DOC PAGES ---');
-  // console.log([...new Set(fullDocData.map((item) => item.page))]);
-
-// ------------------------------------
-
-// Комментится для тестового вывода----
-
-    const { bank: detectedBank } = identifyBank(fullDocData);
-    const totalSaved = await aboutTransaction(fullDocData, detectedBank, userId, options);
-
-// -------------------------------------
-
-    console.log('Обработка полностью завершена');
     return totalSaved;
-//для теста возвращается 0 
-  // return 0; 
   } catch (error) {
     console.error('Ошибка при сканировании PDF:', error);
     throw error;
+  } finally {
+    if (pdf) {
+      await pdf.destroy().catch(() => {});
+    } else {
+      await loadingTask.destroy().catch(() => {});
+    }
   }
 }
 
-async function extractAllPagesData(pdf) {
-  let allItems = [];
+async function extractPagesDataParallel(pdf) {
+  const totalPages = pdf.numPages;
+  if (totalPages < 2) return [];
 
-  // Начинаем со 2-й страницы для Kaspi (1-я страница — справка)
-  for (let i = 2; i <= pdf.numPages; i += 1) {
-    const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    const pageItems = content.items.map((item) => ({
-      str: item.str,
-      x: item.transform[4],
-      y: item.transform[5],
-      page: i,
-    }));
+  const results = new Array(totalPages - 1);
+  const concurrency = Math.min(8, totalPages - 1);
+  let cursor = 0;
 
-    allItems = allItems.concat(pageItems);
+  const worker = async () => {
+    while (cursor < totalPages - 1) {
+      const idx = cursor;
+      cursor += 1;
+      const pageNum = idx + 2;
+
+      const page = await pdf.getPage(pageNum);
+      try {
+        const content = await page.getTextContent({
+          disableCombineTextItems: false,
+        });
+        const rawItems = content.items;
+        const items = [];
+
+        for (let i = 0; i < rawItems.length; i += 1) {
+          const item = rawItems[i];
+          const str = item.str ? item.str.trim() : '';
+          if (!str) continue;
+
+          items.push({
+            str,
+            x: item.transform[4],
+            y: item.transform[5],
+            page: pageNum,
+          });
+        }
+
+        results[idx] = { pageNum, items };
+      } finally {
+        page.cleanup();
+      }
+    }
+  };
+
+  const workers = [];
+  for (let w = 0; w < concurrency; w += 1) {
+    workers.push(worker());
   }
 
-  return allItems;
+  await Promise.all(workers);
+  return results;
 }
 
-function parseMoneyToNumber(str) {
-  if (!str) return 0;
-  const cleanStr = String(str).replace(/\s/g, '').replace(',', '.');
-  return parseFloat(cleanStr) || 0;
+const normalizeFingerprintText = (value) =>
+  String(value || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+
+const buildTransactionFingerprint = (tx) => {
+  const dateObj = tx.date instanceof Date ? tx.date : new Date(tx.date);
+  const dateKey = dateObj.toISOString().slice(0, 10);
+  const amountTiyns = Math.round(Number(tx.amount || 0) * 100);
+  const bankKey = normalizeFingerprintText(tx.bank);
+  const categoryKey = normalizeFingerprintText(tx.category);
+  const commentaryKey = normalizeFingerprintText(tx.commentary);
+
+  return `${dateKey}|${amountTiyns}|${bankKey}|${categoryKey}|${commentaryKey}`;
+};
+
+async function deduplicateStatementTransactions(allTransactions, context) {
+  if (allTransactions.length === 0) {
+    return { transactionsToInsert: [], skippedCount: 0 };
+  }
+
+  let minTime = Infinity;
+  let maxTime = -Infinity;
+
+  for (let i = 0; i < allTransactions.length; i += 1) {
+    const time = allTransactions[i].date.getTime();
+    if (time < minTime) minTime = time;
+    if (time > maxTime) maxTime = time;
+  }
+
+  const dateRangeFilter = {
+    $gte: new Date(minTime),
+    $lte: new Date(maxTime + 86399999),
+  };
+
+  const projection = 'date amount category commentary bank';
+  let existingDocs = [];
+
+  if (context.scope === 'family' && context.familyId) {
+    const [existingFamilyDocs, existingPersonalDocs] = await Promise.all([
+      FamilyTransaction.find({
+        familyId: context.familyId,
+        userId: context.userId,
+        bank: context.bankLabel,
+        date: dateRangeFilter,
+      })
+        .select(projection)
+        .lean(),
+      Transaction.find({
+        userId: context.userId,
+        bank: context.bankLabel,
+        date: dateRangeFilter,
+      })
+        .select(projection)
+        .lean(),
+    ]);
+
+    existingDocs =
+      existingFamilyDocs.length === 0
+        ? existingPersonalDocs
+        : existingPersonalDocs.length === 0
+          ? existingFamilyDocs
+          : existingFamilyDocs.concat(existingPersonalDocs);
+  } else {
+    existingDocs = await context.model
+      .find({
+        userId: context.userId,
+        bank: context.bankLabel,
+        date: dateRangeFilter,
+      })
+      .select(projection)
+      .lean();
+  }
+
+  if (existingDocs.length === 0) {
+    return {
+      transactionsToInsert: allTransactions,
+      skippedCount: 0,
+    };
+  }
+
+  const existingCounts = new Map();
+
+  for (let i = 0; i < existingDocs.length; i += 1) {
+    const fp = buildTransactionFingerprint(existingDocs[i]);
+    existingCounts.set(fp, (existingCounts.get(fp) || 0) + 1);
+  }
+
+  const transactionsToInsert = [];
+  let skippedCount = 0;
+
+  for (let i = 0; i < allTransactions.length; i += 1) {
+    const candidate = allTransactions[i];
+    const fp = buildTransactionFingerprint(candidate);
+    const remainingExisting = existingCounts.get(fp) || 0;
+
+    if (remainingExisting > 0) {
+      existingCounts.set(fp, remainingExisting - 1);
+      skippedCount += 1;
+    } else {
+      transactionsToInsert.push(candidate);
+    }
+  }
+
+  return { transactionsToInsert, skippedCount };
 }
 
-async function aboutTransaction(docItems, bankName, userId, options = {}) {
+async function aboutTransaction(pagesData, bankName, userId, options = {}) {
   const TransactionModel = options.model || Transaction;
-  const extraFields = options.extraFields || {};
-  const totalPages = docItems.length > 0 ? Math.max(...docItems.map((i) => i.page)) : 0;
+  const scope = options.scope || 'personal';
+  const rawExtraFields = options.extraFields || {};
+  const normalizedUserId = toObjectIdIfValid(userId);
+  const normalizedExtraFields = { ...rawExtraFields };
+
+  if (normalizedExtraFields.familyId) {
+    normalizedExtraFields.familyId = toObjectIdIfValid(normalizedExtraFields.familyId);
+  }
 
   let globalTransactionNum = 1;
   const allTransactions = [];
+  const dateCache = new Map();
+  const now = new Date();
 
-  const cardElement = docItems.find(
-    (item) =>
-      item.page === 2 &&
-      item.str &&
-      item.str.includes('*')
-  );
+  const page2Items = pagesData.find((p) => p.pageNum === 2)?.items || [];
+  const cardElement = page2Items.find((item) => item.str && item.str.includes('*'));
 
   const cardNumber = cardElement
     ? cardElement.str.replace(/•+/g, '').replace(/\s+/g, ' ').trim()
     : 'Данные не найдены';
 
-  for (let i = 2; i <= totalPages; i += 1) {
-    const currentPageItems = docItems.filter((item) => item.page === i);
-    const parsedRows = parseKaspiPageRows(currentPageItems, i);
+  const bankLabel = `${bankName} ${cardNumber}`.trim();
+
+  for (let p = 0; p < pagesData.length; p += 1) {
+    const { pageNum, items } = pagesData[p];
+    const parsedRows = parseKaspiPageRows(items, pageNum);
 
     for (let j = 0; j < parsedRows.length; j += 1) {
       const row = parsedRows[j];
       const categoryKey = categoryTransform(row.operation, row.commentary, row.cleanAmount);
 
+      let parsedDate = dateCache.get(row.dateStr);
+      if (!parsedDate) {
+        parsedDate = parseDate(row.dateStr);
+        dateCache.set(row.dateStr, parsedDate);
+      }
+
       allTransactions.push({
-        ...extraFields,
-        date: parseDate(row.dateStr),
+        ...normalizedExtraFields,
+        date: parsedDate,
         amount: row.cleanAmount,
         balance: null,
         category: row.operation || (row.cleanAmount > 0 ? 'Пополнение' : 'Покупка'),
         categoryInfo: categoryKey,
-        bank: `${bankName} ${cardNumber}`.trim(),
+        bank: bankLabel,
         commentary: row.commentary || 'Детали не указаны',
-        page: i,
+        page: pageNum,
         transactionNum: globalTransactionNum,
-        userId,
+        userId: normalizedUserId,
+        createdAt: now,
+        updatedAt: now,
       });
       globalTransactionNum += 1;
     }
   }
 
-  if (allTransactions.length > 0) {
-    try {
-      console.time('⚡ Пакетная вставка в MongoDB');
-      const insertResult = await TransactionModel.insertMany(allTransactions, { ordered: false });
-      console.timeEnd('⚡ Пакетная вставка в MongoDB');
-      const totalSaved = insertResult ? insertResult.length : allTransactions.length;
-      console.log(`✅ Успешно сохранено ${totalSaved} транзакций одним пакетным запросом`);
-      return totalSaved;
-    } catch (err) {
-      console.error('❌ Ошибка пакетной записи в MongoDB:', err);
-      if (err.insertedDocs && err.insertedDocs.length > 0) {
-        return err.insertedDocs.length;
-      }
-      throw err;
-    }
+  const totalParsed = allTransactions.length;
+
+  if (totalParsed === 0) {
+    return { savedCount: 0, skippedCount: 0, totalParsed: 0 };
   }
 
-  return 0;
+  const { transactionsToInsert, skippedCount } = await deduplicateStatementTransactions(
+    allTransactions,
+    {
+      model: TransactionModel,
+      scope,
+      userId: normalizedUserId,
+      familyId: normalizedExtraFields.familyId,
+      bankLabel,
+    }
+  );
+
+  if (transactionsToInsert.length === 0) {
+    return {
+      savedCount: 0,
+      skippedCount,
+      totalParsed,
+    };
+  }
+
+  try {
+    console.time('⚡ Пакетная вставка в MongoDB');
+    const insertResult = await TransactionModel.insertMany(transactionsToInsert, {
+      ordered: false,
+      lean: true,
+      rawResult: true,
+    });
+    console.timeEnd('⚡ Пакетная вставка в MongoDB');
+    const savedCount =
+      typeof insertResult?.insertedCount === 'number'
+        ? insertResult.insertedCount
+        : Array.isArray(insertResult)
+          ? insertResult.length
+          : transactionsToInsert.length;
+    console.log(
+      `✅ Сохранено новых транзакций: ${savedCount}, пропущено дублей: ${skippedCount}`
+    );
+    return {
+      savedCount,
+      skippedCount,
+      totalParsed,
+    };
+  } catch (err) {
+    console.error('❌ Ошибка пакетной записи в MongoDB:', err);
+    const partialSaved = err?.result?.insertedCount ?? err?.insertedDocs?.length ?? 0;
+    if (partialSaved > 0) {
+      return {
+        savedCount: partialSaved,
+        skippedCount,
+        totalParsed,
+      };
+    }
+    throw err;
+  }
 }
 
 const PORT = process.env.PORT || 5000;

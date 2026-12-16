@@ -2,12 +2,17 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type FormEvent,
 } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { BankStatementUploadRow } from "../../components/bank-statement";
+import {
+  BankStatementUploadRow,
+  formatStatementUploadNotice,
+  type UploadResult,
+} from "../../components/bank-statement";
 import {
   createFamily,
   getFamilyCategoryLimits,
@@ -88,7 +93,8 @@ type TransactionsResponse = {
 };
 
 const API_URL = import.meta.env.VITE_API_URL || window.location.origin;
-const OPERATIONS_PER_PAGE = 50;
+const FAMILY_FETCH_LIMIT = 5000;
+const OPERATIONS_PER_PAGE = 15;
 
 const DEFAULT_LIMIT_CATEGORIES = [
   "Возврат",
@@ -493,6 +499,8 @@ export function FamilyPage({ variant = "menu" }: FamilyPageProps) {
     }
   }, []);
 
+  const loadFamilyTransactionsAbortRef = useRef<AbortController | null>(null);
+
   const loadFamilyTransactions = useCallback(
     async (activeFamily: Family | null) => {
       if (!activeFamily) {
@@ -507,21 +515,22 @@ export function FamilyPage({ variant = "menu" }: FamilyPageProps) {
         return;
       }
 
+      loadFamilyTransactionsAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadFamilyTransactionsAbortRef.current = controller;
+
       setIsTransactionsLoading(true);
 
       try {
-        const allTransactions: Transaction[] = [];
-        let page = 1;
-        let totalPages = 1;
-
-        do {
+        const fetchPage = async (pageNum: number): Promise<TransactionsResponse> => {
           const url = new URL("/api/family/transactions", API_URL);
-          url.searchParams.set("page", String(page));
-          url.searchParams.set("limit", "200");
+          url.searchParams.set("page", String(pageNum));
+          url.searchParams.set("limit", String(FAMILY_FETCH_LIMIT));
           url.searchParams.set("sortBy", "date");
           url.searchParams.set("order", "desc");
 
           const response = await fetch(url.toString(), {
+            signal: controller.signal,
             headers: {
               Authorization: `Bearer ${token}`,
             },
@@ -531,21 +540,40 @@ export function FamilyPage({ variant = "menu" }: FamilyPageProps) {
             throw new Error("Не удалось загрузить семейные операции");
           }
 
-          const result: TransactionsResponse = await response.json();
-          allTransactions.push(
-            ...(Array.isArray(result.data) ? result.data : []),
-          );
-          totalPages = Math.max(1, Number(result.totalPages) || 1);
-          page += 1;
-        } while (page <= totalPages);
+          return response.json();
+        };
+
+        const firstPage = await fetchPage(1);
+        const allTransactions: Transaction[] = Array.isArray(firstPage.data)
+          ? [...firstPage.data]
+          : [];
+        const totalPages = Math.max(1, Number(firstPage.totalPages) || 1);
+
+        if (totalPages > 1) {
+          const extraPromises: Promise<TransactionsResponse>[] = [];
+          for (let p = 2; p <= totalPages; p += 1) {
+            extraPromises.push(fetchPage(p));
+          }
+          const extraResults = await Promise.all(extraPromises);
+          for (const res of extraResults) {
+            if (Array.isArray(res.data)) {
+              allTransactions.push(...res.data);
+            }
+          }
+        }
 
         setFamilyTransactions(allTransactions);
       } catch (loadError: any) {
+        if (loadError instanceof DOMException && loadError.name === "AbortError") {
+          return;
+        }
         console.error("Ошибка загрузки семейных операций:", loadError);
         setError(loadError.message || "Не удалось загрузить семейные операции");
         setFamilyTransactions([]);
       } finally {
-        setIsTransactionsLoading(false);
+        if (loadFamilyTransactionsAbortRef.current === controller) {
+          setIsTransactionsLoading(false);
+        }
       }
     },
     [],
@@ -807,10 +835,9 @@ export function FamilyPage({ variant = "menu" }: FamilyPageProps) {
     window.dispatchEvent(new Event("invitations:changed"));
   };
 
-  const handleFamilyUploadSuccess = async () => {
-    setNotice("PDF-выписка обработана");
+  const handleFamilyUploadSuccess = (result: UploadResult) => {
+    setNotice(formatStatementUploadNotice(result));
     setError("");
-    await loadFamilyTransactions(family);
   };
 
   const handleCreateFamily = async (event: FormEvent) => {
@@ -945,10 +972,9 @@ export function FamilyPage({ variant = "menu" }: FamilyPageProps) {
     >
       <div style={{ width: "100%", maxWidth: 520 }}>
         <h1
-          className="section-title"
+          className="section-title family-create-title"
           style={{
-            color: "#0f5f94",
-            fontSize: 34,
+            fontSize: 28,
             lineHeight: 1.2,
             margin: 0,
             textAlign: "center",
@@ -1010,68 +1036,31 @@ export function FamilyPage({ variant = "menu" }: FamilyPageProps) {
 
   return (
     <>
-      <section
-        className="panel periods-card"
-        style={{ position: "relative", minHeight: 120 }}
-      >
-        <h1
-          className="section-title"
-          style={{
-            color: "#0f5f94",
-            fontSize: 34,
-            lineHeight: 1.2,
-            margin: 0,
-            textAlign: "center",
-          }}
-        >
-          {family.name}
-        </h1>
+      <section className="panel periods-card family-hero-card">
+        <div className="family-hero-top">
+          <div>
+            <span className="family-hero-eyebrow">Семейный бюджет</span>
+            <h1 className="section-title family-hero-title">{family.name}</h1>
+          </div>
 
-        <div
-          className="family-hero-actions"
-          style={{
-            position: "absolute",
-            top: 18,
-            right: 18,
-            display: "flex",
-            flexWrap: "wrap",
-            justifyContent: "flex-end",
-            gap: 10,
-          }}
-        >
-          <Link
-            className="mini-light-button"
-            to="/family/analytics"
-            style={{
-              minHeight: 44,
-              padding: "0 22px",
-              gap: 8,
-              whiteSpace: "nowrap",
-            }}
-          >
-            Перейти к детальной аналитике
-          </Link>
+          <div className="family-hero-actions">
+            <Link className="mini-light-button" to="/family/analytics">
+              Детальная аналитика
+            </Link>
 
-          <Link
-            className="mini-light-button"
-            to="/family/prompt"
-            style={{
-              minHeight: 44,
-              padding: "0 22px",
-              gap: 8,
-              whiteSpace: "nowrap",
-            }}
-          >
-            <span className="plus">＋</span>
-            Пригласить в семью
-          </Link>
+            <Link className="mini-light-button" to="/family/prompt">
+              <span className="plus">＋</span>
+              Пригласить в семью
+            </Link>
+          </div>
         </div>
 
-        <BankStatementUploadRow
-          style={{ marginTop: 18 }}
-          scope="family"
-          onUploadSuccess={handleFamilyUploadSuccess}
-        />
+        <div className="family-hero-upload">
+          <BankStatementUploadRow
+            scope="family"
+            onUploadSuccess={handleFamilyUploadSuccess}
+          />
+        </div>
         {notice && <p className="profile-success">{notice}</p>}
         {error && <p className="profile-error">{error}</p>}
       </section>

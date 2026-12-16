@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 const API_URL = import.meta.env.VITE_API_URL || "";
-const OPERATIONS_PER_PAGE = 50;
+const OPERATIONS_PER_PAGE = 15;
 
 interface ApiTransaction {
   _id: string;
@@ -323,6 +323,52 @@ const OperationsList: React.FC<OperationsListProps> = ({
   };
 
 
+  const handleClearAll = async () => {
+    const confirmed = window.confirm("Удалить все операции из списка?");
+
+    if (!confirmed) {
+      return;
+    }
+
+    const token = localStorage.getItem("token");
+
+    if (!token) {
+      setNotice("Сессия не найдена. Войдите в аккаунт заново.");
+      return;
+    }
+
+    try {
+      const response = await fetch(`${API_URL}/api/transactions/clear`, {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (!response.ok) {
+        const errorResult = await response.json().catch(() => null);
+        throw new Error(errorResult?.message || "Не удалось очистить список");
+      }
+
+      const result = await response.json();
+      setItems([]);
+      setPage(1);
+      setNotice(`Удалено операций: ${result.deletedCount || 0}`);
+
+      window.dispatchEvent(
+        new CustomEvent("transactions:changed", {
+          detail: { cleared: true },
+        }),
+      );
+      onChanged?.();
+    } catch (error) {
+      setNotice(
+        error instanceof Error ? error.message : "Не удалось очистить список",
+      );
+    }
+  };
+
   const handleDelete = async (operation: Operation) => {
     setActiveOperationId(null);
     setNotice("");
@@ -463,9 +509,20 @@ const OperationsList: React.FC<OperationsListProps> = ({
             Операции за выбранный период
           </p>
         </div>
-        <span className="operations-list__count">
-          {mappedOperations.length}
-        </span>
+        <div className="operations-list__header-actions">
+          {mappedOperations.length > 0 && (
+            <button
+              type="button"
+              className="operations-list__clear-btn"
+              onClick={handleClearAll}
+            >
+              Очистить список
+            </button>
+          )}
+          <span className="operations-list__count">
+            {mappedOperations.length}
+          </span>
+        </div>
       </div>
 
       {mappedOperations.length > 0 ? (

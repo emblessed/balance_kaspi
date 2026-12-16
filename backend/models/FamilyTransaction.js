@@ -8,7 +8,6 @@ const familyTransactionSchema = new Schema(
       type: Schema.Types.ObjectId,
       ref: 'Family',
       required: true,
-      index: true,
     },
     userId: {
       type: Schema.Types.ObjectId,
@@ -24,7 +23,6 @@ const familyTransactionSchema = new Schema(
     date: {
       type: Date,
       required: true,
-      index: true,
     },
     amount: {
       type: Number,
@@ -47,7 +45,7 @@ const familyTransactionSchema = new Schema(
   }
 );
 
-familyTransactionSchema.index({ familyId: 1, date: -1 });
+familyTransactionSchema.index({ familyId: 1, date: -1, transactionNum: -1 });
 familyTransactionSchema.index({ familyId: 1, createdAt: -1 });
 
 module.exports =

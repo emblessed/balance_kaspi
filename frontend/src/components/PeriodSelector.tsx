@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 
 const API_URL = import.meta.env.VITE_API_URL || window.location.origin;
-const TRANSACTIONS_FETCH_LIMIT = 200;
+const TRANSACTIONS_FETCH_LIMIT = 5000;
 
 const periods = [
   { id: "all", label: "Все время" },
@@ -113,19 +113,17 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ onDataLoaded }) => {
     const token = localStorage.getItem("token");
 
     try {
-      const allTransactions: Transaction[] = [];
-      let currentStats: Stats | undefined;
-      let page = 1;
-      let totalPages = 1;
-
-      do {
+      const fetchPage = async (pageNum: number): Promise<TransactionsResponse> => {
         const url = new URL("/api/transactions", API_URL);
-        url.searchParams.append("dateFrom", finalFrom);
-        url.searchParams.append("dateTo", finalTo);
-        url.searchParams.append("sortBy", "date");
-        url.searchParams.append("order", "desc");
-        url.searchParams.append("page", String(page));
-        url.searchParams.append("limit", String(TRANSACTIONS_FETCH_LIMIT));
+        url.searchParams.set("dateFrom", finalFrom);
+        url.searchParams.set("dateTo", finalTo);
+        url.searchParams.set("sortBy", "date");
+        url.searchParams.set("order", "desc");
+        url.searchParams.set("page", String(pageNum));
+        url.searchParams.set("limit", String(TRANSACTIONS_FETCH_LIMIT));
+        if (pageNum > 1) {
+          url.searchParams.set("includeStats", "false");
+        }
 
         const response = await fetch(url.toString(), {
           headers: {
@@ -137,21 +135,30 @@ const PeriodSelector: React.FC<PeriodSelectorProps> = ({ onDataLoaded }) => {
           throw new Error("Ошибка сети");
         }
 
-        const result: TransactionsResponse = await response.json();
+        return response.json();
+      };
 
-        if (page === 1 && result.stats) {
-          currentStats = result.stats;
+      const firstPage = await fetchPage(1);
+      const allTransactions: Transaction[] = Array.isArray(firstPage.data)
+        ? [...firstPage.data]
+        : [];
+      const totalPages = Math.max(1, Number(firstPage.totalPages) || 1);
+
+      if (totalPages > 1) {
+        const extraPromises: Promise<TransactionsResponse>[] = [];
+        for (let p = 2; p <= totalPages; p += 1) {
+          extraPromises.push(fetchPage(p));
         }
-
-        allTransactions.push(
-          ...(Array.isArray(result.data) ? result.data : []),
-        );
-        totalPages = Math.max(1, Number(result.totalPages) || 1);
-        page += 1;
-      } while (page <= totalPages);
+        const extraResults = await Promise.all(extraPromises);
+        for (const res of extraResults) {
+          if (Array.isArray(res.data)) {
+            allTransactions.push(...res.data);
+          }
+        }
+      }
 
       onDataLoaded({
-        stats: currentStats,
+        stats: firstPage.stats,
         data: allTransactions,
       });
     } catch (error) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import "./App.css";
 import Register from "./register/register.tsx";
@@ -10,7 +10,11 @@ import CategoryChart from "./components/CategoryChart.tsx";
 import CashFlowChart from "./components/CashFlowChart.tsx";
 import PeriodSelector from "./components/PeriodSelector.tsx";
 import StatsCards from "./components/StatsCards.tsx";
-import { BankStatementUploadRow } from "./components/bank-statement";
+import {
+  BankStatementUploadRow,
+  formatStatementUploadNotice,
+  type UploadResult,
+} from "./components/bank-statement";
 import AnalyticsPage from "./pages/analytics/AnalyticsPage.tsx";
 import { FamilyPage } from "./pages/family/FamilyPage.tsx";
 import FamilyAnalyticsPage from "./pages/family/FamilyAnalyticsPage.tsx";
@@ -54,7 +58,7 @@ type TransactionsResponse = {
 };
 
 const API_URL = import.meta.env.VITE_API_URL || window.location.origin;
-const TRANSACTIONS_FETCH_LIMIT = 200;
+const TRANSACTIONS_FETCH_LIMIT = 5000;
 
 const formatCurrency = (value: number) =>
   `${Number(value || 0).toLocaleString("ru-RU")} ₸`;
@@ -80,6 +84,20 @@ const MainPage = ({
     expenses: 0,
   });
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [isOperationDrawerOpen, setIsOperationDrawerOpen] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState("");
+  const loadAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!isOperationDrawerOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOperationDrawerOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [isOperationDrawerOpen]);
 
   const handleDataUpdate = useCallback((result: TransactionsResponse) => {
     if (result.stats) {
@@ -92,21 +110,25 @@ const MainPage = ({
   }, []);
 
   const loadTransactions = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+
     try {
       const token = localStorage.getItem("token");
-      const allTransactions: Transaction[] = [];
-      let currentStats: Stats | undefined;
-      let page = 1;
-      let totalPages = 1;
 
-      do {
+      const fetchPage = async (pageNum: number): Promise<TransactionsResponse> => {
         const url = new URL("/api/transactions", API_URL);
-        url.searchParams.set("page", String(page));
+        url.searchParams.set("page", String(pageNum));
         url.searchParams.set("limit", String(TRANSACTIONS_FETCH_LIMIT));
         url.searchParams.set("sortBy", "date");
         url.searchParams.set("order", "desc");
+        if (pageNum > 1) {
+          url.searchParams.set("includeStats", "false");
+        }
 
         const response = await fetch(url.toString(), {
+          signal: controller.signal,
           headers: {
             Authorization: `Bearer ${token}`,
           },
@@ -116,36 +138,45 @@ const MainPage = ({
           throw new Error("Ошибка загрузки операций");
         }
 
-        const result: TransactionsResponse = await response.json();
+        return response.json();
+      };
 
-        if (page === 1 && result.stats) {
-          currentStats = result.stats;
+      const firstPage = await fetchPage(1);
+      const allTransactions: Transaction[] = Array.isArray(firstPage.data)
+        ? [...firstPage.data]
+        : [];
+      const totalPages = Math.max(1, Number(firstPage.totalPages) || 1);
+
+      if (totalPages > 1) {
+        const extraPromises: Promise<TransactionsResponse>[] = [];
+        for (let p = 2; p <= totalPages; p += 1) {
+          extraPromises.push(fetchPage(p));
         }
-
-        allTransactions.push(
-          ...(Array.isArray(result.data) ? result.data : []),
-        );
-        totalPages = Math.max(1, Number(result.totalPages) || 1);
-        page += 1;
-      } while (page <= totalPages);
-
-
-      handleDataUpdate({
-        stats: currentStats,
-        data: allTransactions,
-      });
+        const extraResults = await Promise.all(extraPromises);
+        for (const res of extraResults) {
+          if (Array.isArray(res.data)) {
+            allTransactions.push(...res.data);
+          }
+        }
+      }
 
       handleDataUpdate({
-        stats: currentStats,
+        stats: firstPage.stats,
         data: allTransactions,
       });
     } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        return;
+      }
       console.error("Ошибка при загрузке операций:", error);
     }
   }, [handleDataUpdate]);
 
   useEffect(() => {
     loadTransactions();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [loadTransactions]);
 
   useEffect(() => {
@@ -163,18 +194,53 @@ const MainPage = ({
     };
   }, [loadTransactions]);
 
+  const handlePersonalUploadSuccess = useCallback((result: UploadResult) => {
+    setUploadNotice(formatStatementUploadNotice(result));
+  }, []);
+
   return (
     <>
+      <section className="bento-top-toolbar">
+        <PeriodSelector onDataLoaded={handleDataUpdate} />
+      </section>
+
+      <section className="bento-stats-section">
+        <StatsCards
+          balance={formatCurrency(stats.balance)}
+          income={formatCurrency(stats.income)}
+          expenses={formatCurrency(stats.expenses)}
+        />
+      </section>
+
+      <section className="bento-actions-bar panel">
+        <div className="bento-actions-bar__info">
+          <strong>Управление операциями</strong>
+          <span>Импортируйте PDF-выписку Kaspi или добавьте операцию вручную</span>
+        </div>
+        <div className="bento-actions-bar__buttons">
+          <BankStatementUploadRow onUploadSuccess={handlePersonalUploadSuccess} />
+          <button
+            type="button"
+            className="drawer-open-button"
+            onClick={() => setIsOperationDrawerOpen(true)}
+          >
+            <span className="drawer-open-button__plus">＋</span>
+            Новая операция
+          </button>
+        </div>
+        {uploadNotice && (
+          <p
+            className="profile-success"
+            style={{ flexBasis: "100%", marginTop: 0 }}
+          >
+            {uploadNotice}
+          </p>
+        )}
+      </section>
+
       <main className="dashboard-grid">
         <div className="left-stack">
-          <PeriodSelector onDataLoaded={handleDataUpdate} />
-          <StatsCards
-            balance={formatCurrency(stats.balance)}
-            income={formatCurrency(stats.income)}
-            expenses={formatCurrency(stats.expenses)}
-          />
-          <BankStatementUploadRow onUploadSuccess={loadTransactions} />
-          <OperationForm onCreated={loadTransactions} />
+          <CashFlowChart transactions={transactions} />
           <OperationsList
             transactions={transactions}
             onChanged={loadTransactions}
@@ -183,19 +249,37 @@ const MainPage = ({
 
         <aside className="right-stack">
           <CategoryChart
-            title="Расходы по категориям"
-            total={formatCurrency(stats.expenses)}
+            title="Структура по категориям"
             transactions={transactions}
+            enableModeSwitch
+            analyticsPath="/main/analytics"
           />
-          <CategoryChart
-            title="Доходы по категориям"
-            total={formatCurrency(stats.income)}
-            transactions={transactions}
-            isIncome
-          />
-          <CashFlowChart transactions={transactions} />
         </aside>
       </main>
+
+      {isOperationDrawerOpen && (
+        <div
+          className="drawer-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Новая операция"
+          onMouseDown={() => setIsOperationDrawerOpen(false)}
+        >
+          <div
+            className="drawer-panel"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <OperationForm
+              inDrawer
+              onClose={() => setIsOperationDrawerOpen(false)}
+              onCreated={() => {
+                setIsOperationDrawerOpen(false);
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       <footer className="footer">© 2026 Баланс+</footer>
     </>
   );

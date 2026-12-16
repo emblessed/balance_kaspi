@@ -1,14 +1,34 @@
-// Модуль сканирования и парсинга банковских выписок (Kaspi Bank)
+const WWW_DOMAIN_RE = /www\.([a-z0-9-]+)\./;
+const WHITESPACE_RE = /\s/g;
+const DATE_CELL_RE = /^\d{2}\.\d{2}\.\d{2}$/;
+const MONEY_CELL_RE = /^[+-]?\s*\d[\d\s]*,[\d]{2}\s*[T₸]?$/;
+
+const PHARMACY_RE = /аптек|фарм|медсервис|лекарств|клиник|медицин|стоматолог|здоров/;
+const TRANSPORT_RE =
+  /yandex\.?go|яндекс.*такси|uber|такси|диди|indrive|автобус|avtobys|onay|онай|транспорт|проезд|билет/;
+const FUEL_RE = /азс|helios|sinooil|qazaq oil|газпром|бензин|топливо/;
+const AUTOMOBILE_RE = /автомойк|автосервис|сто |запчаст|шиномонтаж|авто/;
+const RESTAURANT_RE =
+  /кафе|ресторан|кофейн|coffee|столов|пицц|dodo|додо|sushi|суши|kfc|mcdonald|burger|бургер|бар|паб|доставка.*еды|glovo|wolt|chocofood/;
+const CLOTHES_RE =
+  /zara|bershka|l-shop|одежд|обув|бутик|stradivarius|pull.*bear|mango|hm|h&m|defacto|waikiki/;
+const PRODUCTS_RE =
+  /magnum|магнит|супермаркет|мини.*маркет|гастроном|маркет|продукты|хлеб|мясо|овощи|фрукты|ваш магазин|смалл|small|spar|дидар|fix price/;
+const COMMUNICATION_RE = /казахтелеком|beeline|kcell|activ|tele2|altel|связь|интернет/;
+const UTILITIES_RE = /коммунал|энерго|водоканал|тепло|ерц|ивц|куск/;
+const HOME_RE = /дом|мебель|строй|leroy|леруа|хозмаг/;
+const SERVICES_RE = /услуг|сервис|нотариус|печать|фото/;
+const SHOPPING_RE = /wildberries|ozon|aliexpress|kaspi магазин|шопинг|покупк/;
 
 function identifyBank(docItems) {
   let bank = 'не определен';
-  const bankSearch = docItems.find((item) =>
-    item.str && item.str.toLowerCase().includes('www.')
+  const bankSearch = docItems.find(
+    (item) => item.str && item.str.toLowerCase().includes('www.')
   );
 
   if (bankSearch) {
     const urlText = bankSearch.str.toLowerCase();
-    const match = urlText.match(/www\.([a-z0-9-]+)\./);
+    const match = urlText.match(WWW_DOMAIN_RE);
 
     if (match && match[1]) {
       const domainName = match[1];
@@ -24,11 +44,10 @@ function identifyBank(docItems) {
   return { bank };
 }
 
-// 2. Форматирование строки суммы в число
 function parseMoneyToNumber(str) {
   if (!str) return 0;
   const cleanStr = String(str)
-    .replace(/\s/g, '')
+    .replace(WHITESPACE_RE, '')
     .replace('₸', '')
     .replace('T', '')
     .replace('+', '')
@@ -36,11 +55,10 @@ function parseMoneyToNumber(str) {
   return parseFloat(cleanStr) || 0;
 }
 
-
 function formatMoney(val) {
   if (!val) return null;
   return String(val)
-    .replace(/\s/g, '')
+    .replace(WHITESPACE_RE, '')
     .replace(',', '.')
     .replace('+', '')
     .trim();
@@ -103,77 +121,19 @@ function categoryTransform(bankCategory, commentary = '', amount = 0) {
   }
 
 
-  if (
-    detLower.match(
-      /аптек|фарм|медсервис|лекарств|клиник|медицин|стоматолог|здоров/
-    )
-  ) {
-    return 'pharmacy';
-  }
+  if (PHARMACY_RE.test(detLower)) return 'pharmacy';
+  if (TRANSPORT_RE.test(detLower)) return 'transport';
+  if (FUEL_RE.test(detLower)) return 'fuel';
+  if (AUTOMOBILE_RE.test(detLower)) return 'automobile';
+  if (RESTAURANT_RE.test(detLower)) return 'restaurant';
+  if (CLOTHES_RE.test(detLower)) return 'clothes';
+  if (PRODUCTS_RE.test(detLower)) return 'products';
+  if (COMMUNICATION_RE.test(detLower)) return 'communication';
+  if (UTILITIES_RE.test(detLower)) return 'utilities';
+  if (HOME_RE.test(detLower)) return 'home';
+  if (SERVICES_RE.test(detLower)) return 'services';
+  if (SHOPPING_RE.test(detLower)) return 'shopping';
 
-  if (
-    detLower.match(
-      /yandex\.?go|яндекс.*такси|uber|такси|диди|indrive|автобус|avtobys|onay|онай|транспорт|проезд|билет/
-    )
-  ) {
-    return 'transport';
-  }
-  if (detLower.match(/азс|helios|sinooil|qazaq oil|газпром|бензин|топливо/)) {
-    return 'fuel';
-  }
-  if (
-    detLower.match(
-      /автомойк|автосервис|сто |запчаст|шиномонтаж|авто/
-    )
-  ) {
-    return 'automobile';
-  }
-  if (
-    detLower.match(
-      /кафе|ресторан|кофейн|coffee|столов|пицц|dodo|додо|sushi|суши|kfc|mcdonald|burger|бургер|бар|паб|доставка.*еды|glovo|wolt|chocofood/
-    )
-  ) {
-    return 'restaurant';
-  }
-  if (
-    detLower.match(
-      /zara|bershka|l-shop|одежд|обув|бутик|stradivarius|pull.*bear|mango|hm|h&m|defacto|waikiki/
-    )
-  ) {
-    return 'clothes';
-  }
-  if (
-    detLower.match(
-      /magnum|магнит|супермаркет|мини.*маркет|гастроном|маркет|продукты|хлеб|мясо|овощи|фрукты|ваш магазин|смалл|small|spar|дидар|fix price/
-    )
-  ) {
-    return 'products';
-  }
-  if (
-    detLower.match(
-      /казахтелеком|beeline|kcell|activ|tele2|altel|связь|интернет/
-    )
-  ) {
-    return 'communication';
-  }
-  if (detLower.match(/коммунал|энерго|водоканал|тепло|ерц|ивц|куск/)) {
-    return 'utilities';
-  }
-  if (detLower.match(/дом|мебель|строй|leroy|леруа|хозмаг/)) {
-    return 'home';
-  }
-  if (detLower.match(/услуг|сервис|нотариус|печать|фото/)) {
-    return 'services';
-  }
-  if (
-    detLower.match(
-      /wildberries|ozon|aliexpress|kaspi магазин|шопинг|покупк/
-    )
-  ) {
-    return 'shopping';
-  }
-
- 
   if (opLower.includes('покупк')) {
     return 'products';
   }
@@ -181,80 +141,105 @@ function categoryTransform(bankCategory, commentary = '', amount = 0) {
   return 'others';
 }
 
-
 function parseKaspiPageRows(pageItems, pageNum) {
-  
   const maxY = pageNum === 2 ? 330 : 800;
   const minY = 40;
+  const validItems = [];
 
-  const validItems = pageItems
-    .map((it) => ({ str: (it.str || '').trim(), x: it.x, y: it.y }))
-    .filter((it) => it.str && it.y >= minY && it.y <= maxY);
+  for (let i = 0; i < pageItems.length; i += 1) {
+    const it = pageItems[i];
+    if (it.y < minY || it.y > maxY) continue;
+    const str = it.str ? it.str.trim() : '';
+    if (!str) continue;
+    validItems.push({ str, x: it.x, y: it.y });
+  }
 
-  // Группируем элементы по вертикальной координате y (строке)
+  validItems.sort((a, b) => b.y - a.y);
+
   const yGroups = [];
-  const sorted = validItems.sort((a, b) => b.y - a.y);
 
-  for (const item of sorted) {
-    let group = yGroups.find((g) => Math.abs(g.y - item.y) <= 4);
+  for (let i = 0; i < validItems.length; i += 1) {
+    const item = validItems[i];
+    let group = null;
+
+    for (let g = yGroups.length - 1; g >= 0; g -= 1) {
+      const candidate = yGroups[g];
+      const dy = candidate.y - item.y;
+      if (dy > 4) break;
+      if (Math.abs(dy) <= 4) {
+        group = candidate;
+      }
+    }
+
     if (!group) {
       group = { y: item.y, items: [] };
       yGroups.push(group);
     }
+
     group.items.push(item);
   }
 
-  yGroups.sort((a, b) => b.y - a.y);
+  for (let g = 0; g < yGroups.length; g += 1) {
+    yGroups[g].items.sort((a, b) => a.x - b.x);
+  }
 
   const rows = [];
 
   for (let r = 0; r < yGroups.length; r += 1) {
-    const group = yGroups[r];
-    group.items.sort((a, b) => a.x - b.x);
+    const groupItems = yGroups[r].items;
+    let dateItem = null;
+    let moneyItem = null;
+    let opItem = null;
+    const detailParts = [];
 
-    const dateItem = group.items.find(
-      (it) => /^\d{2}\.\d{2}\.\d{2}$/.test(it.str) && it.x < 100
-    );
-    const moneyItem = group.items.find(
-      (it) =>
-        /^[+-]?\s*\d[\d\s]*,[\d]{2}\s*[T₸]?$/.test(it.str) &&
-        it.x >= 100 &&
-        it.x < 210
-    );
+    for (let i = 0; i < groupItems.length; i += 1) {
+      const it = groupItems[i];
+      if (!dateItem && it.x < 100 && DATE_CELL_RE.test(it.str)) {
+        dateItem = it;
+      } else if (!moneyItem && it.x >= 100 && it.x < 210 && MONEY_CELL_RE.test(it.str)) {
+        moneyItem = it;
+      } else if (!opItem && it.x >= 210 && it.x < 310) {
+        opItem = it;
+      } else if (it.x >= 310) {
+        detailParts.push(it.str);
+      }
+    }
 
     if (dateItem && moneyItem) {
-      const opItem = group.items.find((it) => it.x >= 210 && it.x < 310);
-      const detailItems = group.items.filter((it) => it.x >= 310);
-
       let op = opItem ? opItem.str : '';
-      let details = detailItems.map((it) => it.str).join(' ');
+      let details = detailParts.join(' ');
 
-     
       let nextIdx = r + 1;
       while (nextIdx < yGroups.length) {
-        const nextGroup = yGroups[nextIdx];
-        const nextHasDate = nextGroup.items.some(
-          (it) => /^\d{2}\.\d{2}\.\d{2}$/.test(it.str) && it.x < 100
-        );
-        const nextHasMoney = nextGroup.items.some(
-          (it) =>
-            /^[+-]?\s*\d[\d\s]*,[\d]{2}\s*[T₸]?$/.test(it.str) &&
-            it.x >= 100 &&
-            it.x < 210
-        );
-        if (nextHasDate || nextHasMoney) break;
+        const nextGroupItems = yGroups[nextIdx].items;
+        let startsNewRow = false;
+        const wrappedOpParts = [];
+        const wrappedDetailParts = [];
 
-        const wrappedOp = nextGroup.items
-          .filter((it) => it.x >= 210 && it.x < 310)
-          .map((it) => it.str)
-          .join(' ');
-        const wrappedDetails = nextGroup.items
-          .filter((it) => it.x >= 310)
-          .map((it) => it.str)
-          .join(' ');
+        for (let k = 0; k < nextGroupItems.length; k += 1) {
+          const it = nextGroupItems[k];
+          if (
+            (it.x < 100 && DATE_CELL_RE.test(it.str)) ||
+            (it.x >= 100 && it.x < 210 && MONEY_CELL_RE.test(it.str))
+          ) {
+            startsNewRow = true;
+            break;
+          }
+          if (it.x >= 210 && it.x < 310) {
+            wrappedOpParts.push(it.str);
+          } else if (it.x >= 310) {
+            wrappedDetailParts.push(it.str);
+          }
+        }
 
-        if (wrappedOp) op = (op + ' ' + wrappedOp).trim();
-        if (wrappedDetails) details = (details + ' ' + wrappedDetails).trim();
+        if (startsNewRow) break;
+
+        if (wrappedOpParts.length > 0) {
+          op = (op + ' ' + wrappedOpParts.join(' ')).trim();
+        }
+        if (wrappedDetailParts.length > 0) {
+          details = (details + ' ' + wrappedDetailParts.join(' ')).trim();
+        }
         nextIdx += 1;
       }
 
@@ -267,6 +252,8 @@ function parseKaspiPageRows(pageItems, pageNum) {
         operation: op || (cleanAmount > 0 ? 'Пополнение' : 'Покупка'),
         commentary: details || 'Детали не указаны',
       });
+
+      r = nextIdx - 1;
     }
   }
 

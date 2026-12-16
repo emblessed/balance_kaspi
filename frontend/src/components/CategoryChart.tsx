@@ -37,6 +37,8 @@ type CategoryChartProps = {
   data?: LegacyChartData[];
   transactions?: Transaction[];
   isIncome?: boolean;
+  enableModeSwitch?: boolean;
+  analyticsPath?: string;
 };
 
 type CategoryMeta = {
@@ -51,24 +53,30 @@ type CategorySlice = CategoryMeta & {
 };
 
 const CATEGORY_META: Record<string, CategoryMeta> = {
-  salary: { label: 'Зарплата', color: '#16a34a' },
-  income: { label: 'Доходы', color: '#22c55e' },
+  salary: { label: 'Зарплата', color: '#079455' },
+  income: { label: 'Доходы', color: '#10b981' },
   transfer: { label: 'Перевод', color: '#0ea5e9' },
   transfers: { label: 'Перевод', color: '#0ea5e9' },
   withdrawal: { label: 'Снятие наличных', color: '#64748b' },
-  refund: { label: 'Возврат', color: '#e11d48' },
-  qr: { label: 'QR', color: '#f97316' },
-  products: { label: 'Продукты', color: '#f97316' },
+  refund: { label: 'Возврат', color: '#f43f5e' },
+  qr: { label: 'QR', color: '#f14635' },
+  products: { label: 'Продукты', color: '#f14635' },
   food: { label: 'Еда', color: '#f97316' },
   supermarket: { label: 'Супермаркеты', color: '#fb7185' },
   transport: { label: 'Транспорт', color: '#6366f1' },
-  restaurant: { label: 'Рестораны', color: '#eab308' },
-  restaurants: { label: 'Рестораны', color: '#eab308' },
+  pharmacy: { label: 'Аптеки', color: '#ec4899' },
+  shopping: { label: 'Покупки', color: '#14b8a6' },
+  clothes: { label: 'Одежда', color: '#06b6d4' },
+  utilities: { label: 'Коммунальные услуги', color: '#8b5cf6' },
+  communication: { label: 'Связь', color: '#3b82f6' },
+  fees: { label: 'Комиссии', color: '#94a3b8' },
+  restaurant: { label: 'Рестораны', color: '#f59e0b' },
+  restaurants: { label: 'Рестораны', color: '#f59e0b' },
   services: { label: 'Услуги', color: '#8b5cf6' },
   cash: { label: 'Наличные', color: '#14b8a6' },
   other: { label: 'Другое', color: '#64748b' },
   others: { label: 'Другое', color: '#64748b' },
-  rest: { label: 'Остальное', color: '#94a3b8' },
+  rest: { label: 'Остальное', color: '#9ca3af' },
 };
 
 const CATEGORY_TRANSLATIONS: Record<string, string> = {
@@ -89,13 +97,19 @@ const CATEGORY_TRANSLATIONS: Record<string, string> = {
   restaurants: 'Рестораны',
   services: 'Услуги',
   service: 'Услуги',
+  pharmacy: 'Аптеки',
+  shopping: 'Покупки',
+  clothes: 'Одежда',
+  utilities: 'Коммунальные услуги',
+  communication: 'Связь',
+  fees: 'Комиссии',
   cash: 'Наличные',
   other: 'Другое',
   others: 'Другое',
   rest: 'Остальное',
 };
 
-const FALLBACK_COLORS = ['#0f5685', '#14b8a6', '#f97316', '#8b5cf6', '#e11d48', '#64748b'];
+const FALLBACK_COLORS = ['#f14635', '#2563eb', '#8b5cf6', '#14b8a6', '#f59e0b', '#64748b'];
 
 const normalizeCategoryKey = (transaction: Transaction) => {
   const rawValue = transaction.categoryInfo || transaction.category || transaction.commentary || 'other';
@@ -271,9 +285,18 @@ const CategoryChart: React.FC<CategoryChartProps> = ({
   data,
   transactions,
   isIncome = false,
+  enableModeSwitch = false,
+  analyticsPath = '/main/analytics',
 }) => {
   const [loadedTransactions, setLoadedTransactions] = useState<Transaction[]>([]);
   const [isLoading, setIsLoading] = useState(!transactions);
+  const [mode, setMode] = useState<'expense' | 'income'>(isIncome ? 'income' : 'expense');
+  const effectiveIsIncome = enableModeSwitch ? mode === 'income' : isIncome;
+  const resolvedTitle = enableModeSwitch
+    ? effectiveIsIncome
+      ? 'Доходы по категориям'
+      : 'Расходы по категориям'
+    : title;
 
   const loadTransactions = useCallback(async () => {
     if (transactions) return;
@@ -326,12 +349,12 @@ const CategoryChart: React.FC<CategoryChartProps> = ({
   const sourceTransactions = transactions || loadedTransactions;
 
   const slices = useMemo(() => {
-    const transactionSlices = buildTransactionSlices(sourceTransactions, isIncome);
+    const transactionSlices = buildTransactionSlices(sourceTransactions, effectiveIsIncome);
     return transactionSlices.length ? transactionSlices : buildLegacySlices(data);
-  }, [data, isIncome, sourceTransactions]);
+  }, [data, effectiveIsIncome, sourceTransactions]);
 
   const chartTotal = slices.reduce((sum, item) => sum + item.amount, 0);
-  const displayedTotal = chartTotal > 0 ? formatCurrency(chartTotal) : total || formatCurrency(0);
+  const displayedTotal = chartTotal > 0 ? formatCurrency(chartTotal) : (!enableModeSwitch && total) || formatCurrency(0);
 
   const chartData = useMemo(
     () => ({
@@ -340,12 +363,12 @@ const CategoryChart: React.FC<CategoryChartProps> = ({
         {
           data: slices.map((item) => item.amount),
           backgroundColor: slices.map((item) => item.color),
-          borderColor: '#ffffff',
-          borderRadius: 8,
-          borderWidth: 4,
-          hoverBorderWidth: 4,
-          hoverOffset: 8,
-          spacing: 2,
+          borderColor: 'transparent',
+          borderRadius: 6,
+          borderWidth: 0,
+          hoverBorderWidth: 0,
+          hoverOffset: 6,
+          spacing: 3,
         },
       ],
     }),
@@ -354,7 +377,7 @@ const CategoryChart: React.FC<CategoryChartProps> = ({
 
   const options: ChartOptions<'doughnut'> = useMemo(
     () => ({
-      cutout: '72%',
+      cutout: '78%',
       maintainAspectRatio: false,
       plugins: {
         legend: {
@@ -381,20 +404,44 @@ const CategoryChart: React.FC<CategoryChartProps> = ({
       <div className="chart-card-header">
         <div>
           <h2 className="section-title" style={{ marginBottom: 0 }}>
-            {title}
+            {resolvedTitle}
           </h2>
           <span className="chart-card-kicker">
-            {isIncome ? 'Структура поступлений' : 'Структура расходов'}
+            {effectiveIsIncome ? 'Структура поступлений' : 'Структура расходов'}
           </span>
         </div>
-        <div className="chart-card-total">{displayedTotal}</div>
+        <div className="chart-card-header-right">
+          {enableModeSwitch && (
+            <div className="chart-mode-tabs" role="tablist" aria-label="Тип категорий">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!effectiveIsIncome}
+                className={`chart-mode-tab ${!effectiveIsIncome ? 'active' : ''}`}
+                onClick={() => setMode('expense')}
+              >
+                Расходы
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveIsIncome}
+                className={`chart-mode-tab ${effectiveIsIncome ? 'active' : ''}`}
+                onClick={() => setMode('income')}
+              >
+                Доходы
+              </button>
+            </div>
+          )}
+          {!enableModeSwitch && <div className="chart-card-total">{displayedTotal}</div>}
+        </div>
       </div>
 
       {isLoading ? (
         <div className="chart-empty-state">Загрузка графика...</div>
       ) : slices.length ? (
         <div className="chart-layout">
-          <div className="chart-doughnut-box" aria-label={title}>
+          <div className="chart-doughnut-box" aria-label={resolvedTitle}>
             <Doughnut data={chartData} options={options} />
             <div className="chart-center" aria-hidden="true">
               <span className="chart-center-label">Итого</span>
@@ -425,14 +472,14 @@ const CategoryChart: React.FC<CategoryChartProps> = ({
         </div>
       ) : (
         <div className="chart-empty-state">
-          {isIncome
+          {effectiveIsIncome
             ? 'Доходов пока нет. Они появятся после добавления операции или скана PDF.'
             : 'Расходов пока нет. Они появятся после добавления операции или скана PDF.'}
         </div>
       )}
 
-      <Link className="analytics-link" to="/main/analytics">
-        Перейти к детальной аналитике
+      <Link className="analytics-link" to={analyticsPath}>
+        Перейти к детальной аналитике →
       </Link>
     </section>
   );

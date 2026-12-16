@@ -1,11 +1,5 @@
 import type { CSSProperties } from 'react';
-import { BankStatementUploadButton } from './BankStatementUploadButton';
-
-type UploadResult = {
-  count?: number;
-  message?: string;
-  [key: string]: unknown;
-};
+import { BankStatementUploadButton, type UploadResult } from './BankStatementUploadButton';
 
 type BankStatementUploadRowProps = {
   align?: 'left' | 'right';
