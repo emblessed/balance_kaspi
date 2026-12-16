@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { KaspiBankCenterBadge, OperationTypeIcon } from "./OperationRowBadges";
 
 const API_URL = import.meta.env.VITE_API_URL || "";
 const OPERATIONS_PER_PAGE = 15;
@@ -104,6 +105,10 @@ const categoryLabels: Record<string, string> = {
   insurance: "Страхование",
   tax: "Налоги",
   taxes: "Налоги",
+  credits: "Кредиты",
+  credit: "Кредиты",
+  loan: "Кредиты",
+  loans: "Кредиты",
   fees: "Комиссии",
   fee: "Комиссии",
   withdrawal: "Снятие наличных",
@@ -117,10 +122,13 @@ const categoryLabels: Record<string, string> = {
 const categoryOptions = [
   { value: "salary", label: "Зарплата" },
   { value: "transfers", label: "Перевод" },
+  { value: "credits", label: "Кредиты" },
   { value: "products", label: "Продукты" },
   { value: "transport", label: "Транспорт" },
   { value: "restaurant", label: "Рестораны" },
   { value: "services", label: "Услуги" },
+  { value: "fees", label: "Комиссии" },
+  { value: "refund", label: "Возврат" },
   { value: "cash", label: "Наличные" },
   { value: "others", label: "Другое" },
 ];
@@ -529,63 +537,64 @@ const OperationsList: React.FC<OperationsListProps> = ({
         <div className="operations-list__items">
           {visibleOperations.map((op) => (
             <article className="operation-row" key={op.id}>
-              <div
-                className={`operation-row__icon operation-row__icon--${op.color}`}
-                aria-hidden="true"
-              >
-                {op.color === "green" ? "+" : "−"}
+              <div className="operation-row__left">
+                <OperationTypeIcon isIncome={op.color === "green"} />
+
+                <div className="operation-row__main">
+                  <strong className="operation-row__title">{op.title}</strong>
+                  <span className="operation-row__tag">{op.tag}</span>
+                </div>
               </div>
 
-              <div className="operation-row__main">
-                <strong className="operation-row__title">{op.title}</strong>
-                <span className="operation-row__tag">{op.tag}</span>
-              </div>
+              <KaspiBankCenterBadge bank={op.source.bank || op.tag} />
 
-              <time className="operation-row__date" dateTime={op.isoDate}>
-                {op.date}
-              </time>
+              <div className="operation-row__right">
+                <time className="operation-row__date" dateTime={op.isoDate}>
+                  {op.date}
+                </time>
 
-              <strong
-                className={`operation-row__amount operation-row__amount--${op.color}`}
-              >
-                {op.amount}
-              </strong>
-
-              <div className="operation-row__actions">
-                <button
-                  className="operation-row__menu-button"
-                  type="button"
-                  onClick={() => {
-                    setActiveOperationId((current) =>
-                      current === op.id ? null : op.id,
-                    );
-                    setNotice("");
-                  }}
-                  aria-label={`Открыть действия для операции ${op.title}`}
+                <strong
+                  className={`operation-row__amount operation-row__amount--${op.color}`}
                 >
-                  ⋯
-                </button>
+                  {op.amount}
+                </strong>
 
-                {activeOperationId === op.id && (
-                  <div className="operation-row__menu" role="menu">
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(op.source)}
-                    >
-                      Редактировать
-                    </button>
-                    <button type="button" onClick={() => handleRepeat(op)}>
-                      Повторить
-                    </button>
-                    <button
-                      className="operation-row__menu-danger"
-                      type="button"
-                      onClick={() => handleDelete(op)}
-                    >
-                      Удалить
-                    </button>
-                  </div>
-                )}
+                <div className="operation-row__actions">
+                  <button
+                    className="operation-row__menu-button"
+                    type="button"
+                    onClick={() => {
+                      setActiveOperationId((current) =>
+                        current === op.id ? null : op.id,
+                      );
+                      setNotice("");
+                    }}
+                    aria-label={`Открыть действия для операции ${op.title}`}
+                  >
+                    ⋯
+                  </button>
+
+                  {activeOperationId === op.id && (
+                    <div className="operation-row__menu" role="menu">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(op.source)}
+                      >
+                        Редактировать
+                      </button>
+                      <button type="button" onClick={() => handleRepeat(op)}>
+                        Повторить
+                      </button>
+                      <button
+                        className="operation-row__menu-danger"
+                        type="button"
+                        onClick={() => handleDelete(op)}
+                      >
+                        Удалить
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </article>
           ))}

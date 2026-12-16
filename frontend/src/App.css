@@ -920,13 +920,19 @@ select {
 }
 
 .operation-row {
-  display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) auto auto auto;
-  gap: 12px;
+  position: relative;
+  display: flex;
   align-items: center;
-  padding: 12px 6px;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 58px;
+  padding: 0 6px;
   border-bottom: 1px solid var(--border-soft);
   transition: background 0.12s ease;
+}
+
+.operation-row:has(.operation-row__menu) {
+  z-index: 30;
 }
 
 .operation-row:last-child {
@@ -936,6 +942,36 @@ select {
 .operation-row:hover {
   background: var(--surface-tint);
   border-radius: 10px;
+}
+
+.operation-row__left {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: calc(50% - 70px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+}
+
+.operation-row__right {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 11px 0;
+}
+
+.operation-row--compact .operation-row__right {
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
 }
 
 .operation-row__icon {
@@ -948,6 +984,37 @@ select {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+.operation-row__icon-img {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.operation-row__center-logo {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 280px;
+  max-width: 60%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.operation-row__kaspi-img {
+  width: 280px;
+  max-width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .operation-row__icon--green {
@@ -1969,6 +2036,16 @@ button.soft-row:hover {
     margin-bottom: 12px;
   }
 
+  .main-dashboard-grid .cashflow-card,
+  .dashboard-grid .cashflow-card {
+    display: none;
+  }
+
+  .main-dashboard-grid > .right-stack,
+  .dashboard-grid:has(.cashflow-card) > .right-stack {
+    order: -1;
+  }
+
   .stats-row,
   .analytics-summary-grid {
     grid-template-columns: 1fr;
@@ -2111,22 +2188,38 @@ button.soft-row:hover {
 
   /* Mobile-friendly 2-line Transaction Row */
   .operation-row {
-    grid-template-columns: 34px minmax(0, 1fr) auto auto;
-    grid-template-areas:
-      'icon main amount menu'
-      'icon date amount menu';
-    gap: 2px 10px;
-    padding: 10px 2px;
+    gap: 8px;
+    min-height: 54px;
+    padding: 0 2px;
+  }
+
+  .operation-row__left {
+    max-width: calc(50% - 44px);
+    gap: 9px;
+    padding: 9px 0;
   }
 
   .operation-row__icon {
-    grid-area: icon;
     width: 34px;
     height: 34px;
   }
 
-  .operation-row__main {
-    grid-area: main;
+  .operation-row__center-logo {
+    width: 190px;
+    max-width: 50%;
+  }
+
+  .operation-row__right {
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-areas:
+      'amount menu'
+      'date menu';
+    align-items: center;
+    justify-items: end;
+    column-gap: 6px;
+    row-gap: 2px;
+    padding: 9px 0;
   }
 
   .operation-row__date {

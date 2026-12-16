@@ -14,6 +14,10 @@ import {
   type UploadResult,
 } from "../../components/bank-statement";
 import {
+  KaspiBankCenterBadge,
+  OperationTypeIcon,
+} from "../../components/OperationRowBadges";
+import {
   createFamily,
   getFamilyCategoryLimits,
   getFamilyStatus,
@@ -70,7 +74,9 @@ type FamilyOperation = {
   title: string;
   member: string;
   category: string;
+  bank: string;
   date: string;
+  isoDate: string;
   amount: number;
 };
 
@@ -100,6 +106,8 @@ const DEFAULT_LIMIT_CATEGORIES = [
   "Возврат",
   "Другое",
   "Зарплата",
+  "Кредиты",
+  "Комиссии",
   "Перевод",
   "Продукты",
   "Рестораны",
@@ -201,6 +209,10 @@ const CATEGORY_LABELS: Record<string, string> = {
   insurance: "Страхование",
   tax: "Налоги",
   taxes: "Налоги",
+  credits: "Кредиты",
+  credit: "Кредиты",
+  loan: "Кредиты",
+  loans: "Кредиты",
   fees: "Комиссии",
   fee: "Комиссии",
   qr: "QR",
@@ -219,6 +231,12 @@ const normalizeCategory = (value?: string) => {
   if (CATEGORY_LABELS[normalized]) return CATEGORY_LABELS[normalized];
   if (normalized.includes("зарп") || normalized.includes("salary"))
     return "Зарплата";
+  if (
+    normalized === "credits" ||
+    normalized === "credit" ||
+    normalized.includes("кредит")
+  )
+    return "Кредиты";
   if (normalized.includes("перевод") || normalized.includes("transfer"))
     return "Перевод";
   if (
@@ -787,7 +805,9 @@ export function FamilyPage({ variant = "menu" }: FamilyPageProps) {
       title: getTransactionTitle(transaction),
       member: getTransactionUserName(transaction, visibleMembers),
       category: getTransactionCategory(transaction),
+      bank: transaction.bank?.trim() || "Общий счёт",
       date: formatDate(transaction.date || transaction.createdAt),
+      isoDate: transaction.date || transaction.createdAt || "",
       amount: Number(transaction.amount) || 0,
     }));
   }, [filteredFamilyTransactions, visibleMembers]);
@@ -1219,27 +1239,49 @@ export function FamilyPage({ variant = "menu" }: FamilyPageProps) {
               <span className="small-badge">{allOperations.length}</span>
             </div>
 
-            <div className="member-list">
+            <div className="operations-list__items" style={{ marginTop: 10 }}>
               {isTransactionsLoading ? (
                 <p className="member-mail">Загрузка операций...</p>
               ) : visibleOperations.length ? (
-                visibleOperations.map((operation) => (
-                  <article className="member-card" key={operation.id}>
-                    <div>
-                      <div className="member-name">{operation.title}</div>
-                      <div className="member-mail">
-                        {operation.member} · {operation.category}
-                      </div>
-                      <div className="member-mail">{operation.date}</div>
-                    </div>
-                    <strong
-                      className={`stat-value ${operation.amount > 0 ? "green" : "red"}`}
-                      style={{ fontSize: 20 }}
+                visibleOperations.map((operation) => {
+                  const isIncome = operation.amount >= 0;
+                  const color = isIncome ? "green" : "red";
+
+                  return (
+                    <article
+                      className="operation-row operation-row--compact"
+                      key={operation.id}
                     >
-                      {formatMoney(operation.amount)}
-                    </strong>
-                  </article>
-                ))
+                      <div className="operation-row__left">
+                        <OperationTypeIcon isIncome={isIncome} />
+                        <div className="operation-row__main">
+                          <strong className="operation-row__title">
+                            {operation.title}
+                          </strong>
+                          <span className="operation-row__tag">
+                            {operation.member} · {operation.category} · {operation.bank}
+                          </span>
+                        </div>
+                      </div>
+
+                      <KaspiBankCenterBadge bank={operation.bank} />
+
+                      <div className="operation-row__right">
+                        <time
+                          className="operation-row__date"
+                          dateTime={operation.isoDate}
+                        >
+                          {operation.date}
+                        </time>
+                        <strong
+                          className={`operation-row__amount operation-row__amount--${color}`}
+                        >
+                          {formatMoney(operation.amount)}
+                        </strong>
+                      </div>
+                    </article>
+                  );
+                })
               ) : (
                 <p className="member-mail">Операций за выбранный период нет.</p>
               )}

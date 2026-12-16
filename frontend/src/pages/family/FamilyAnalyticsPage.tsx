@@ -3,6 +3,10 @@ import { Link } from "react-router-dom";
 import CategoryChart from "../../components/CategoryChart";
 import CashFlowChart from "../../components/CashFlowChart";
 import {
+  KaspiBankCenterBadge,
+  OperationTypeIcon,
+} from "../../components/OperationRowBadges";
+import {
   getFamilyCategoryLimits,
   getFamilyStatus,
   type Family,
@@ -150,6 +154,10 @@ const categoryLabels: Record<string, string> = {
   insurance: "Страхование",
   tax: "Налоги",
   taxes: "Налоги",
+  credits: "Кредиты",
+  credit: "Кредиты",
+  loan: "Кредиты",
+  loans: "Кредиты",
   fees: "Комиссии",
   fee: "Комиссии",
   qr: "QR",
@@ -234,6 +242,12 @@ const normalizeCategory = (value?: string) => {
   if (categoryLabels[normalized]) return categoryLabels[normalized];
   if (normalized.includes("зарп") || normalized.includes("salary"))
     return "Зарплата";
+  if (
+    normalized === "credits" ||
+    normalized === "credit" ||
+    normalized.includes("кредит")
+  )
+    return "Кредиты";
   if (normalized.includes("перевод") || normalized.includes("transfer"))
     return "Перевод";
   if (
@@ -1041,34 +1055,35 @@ export default function FamilyAnalyticsPage() {
           <div className="operations-list__items">
             {visibleTransactions.map((transaction) => (
               <article className="operation-row" key={transaction.id}>
-                <div
-                  className={`operation-row__icon operation-row__icon--${
-                    transaction.amount >= 0 ? "green" : "red"
-                  }`}
-                >
-                  {transaction.amount >= 0 ? "+" : "−"}
+                <div className="operation-row__left">
+                  <OperationTypeIcon isIncome={transaction.amount >= 0} />
+                  <div className="operation-row__main">
+                    <strong className="operation-row__title">
+                      {transaction.description || transaction.categoryLabel}
+                    </strong>
+                    <span className="operation-row__tag">
+                      {transaction.memberName} · {transaction.categoryLabel} · {transaction.bank}
+                    </span>
+                  </div>
                 </div>
-                <div className="operation-row__main">
-                  <strong className="operation-row__title">
-                    {transaction.description || transaction.categoryLabel}
+
+                <KaspiBankCenterBadge bank={transaction.bank} />
+
+                <div className="operation-row__right">
+                  <time
+                    className="operation-row__date"
+                    dateTime={transaction.date}
+                  >
+                    {formatDisplayDate(transaction.date)}
+                  </time>
+                  <strong
+                    className={`operation-row__amount operation-row__amount--${
+                      transaction.amount >= 0 ? "green" : "red"
+                    }`}
+                  >
+                    {formatMoney(transaction.amount)}
                   </strong>
-                  <span className="operation-row__tag">
-                    {transaction.memberName} · {transaction.categoryLabel} · {transaction.bank}
-                  </span>
                 </div>
-                <time
-                  className="operation-row__date"
-                  dateTime={transaction.date}
-                >
-                  {formatDisplayDate(transaction.date)}
-                </time>
-                <strong
-                  className={`operation-row__amount operation-row__amount--${
-                    transaction.amount >= 0 ? "green" : "red"
-                  }`}
-                >
-                  {formatMoney(transaction.amount)}
-                </strong>
               </article>
             ))}
           </div>

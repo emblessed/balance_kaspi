@@ -1,4 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
+import {
+  KaspiBankCenterBadge,
+  OperationTypeIcon,
+} from "../../components/OperationRowBadges";
 
 type AnalyticsView = "personal" | "family";
 type PeriodId = "all" | "today" | "week" | "month" | "custom";
@@ -103,6 +107,10 @@ const categoryLabels: Record<string, string> = {
   insurance: "Страхование",
   tax: "Налоги",
   taxes: "Налоги",
+  credits: "Кредиты",
+  credit: "Кредиты",
+  loan: "Кредиты",
+  loans: "Кредиты",
   fees: "Комиссии",
   fee: "Комиссии",
   withdrawal: "Снятие наличных",
@@ -727,36 +735,37 @@ export default function AnalyticsPage() {
           <div className="operations-list__items">
             {visibleTransactions.map((transaction) => (
               <article className="operation-row" key={transaction.id}>
-                <div
-                  className={`operation-row__icon operation-row__icon--${
-                    transaction.amount >= 0 ? "green" : "red"
-                  }`}
-                >
-                  {transaction.amount >= 0 ? "+" : "−"}
+                <div className="operation-row__left">
+                  <OperationTypeIcon isIncome={transaction.amount >= 0} />
+                  <div className="operation-row__main">
+                    <strong className="operation-row__title">
+                      {transaction.description ||
+                        getCategoryLabel(transaction.category)}
+                    </strong>
+                    <span className="operation-row__tag">
+                      {getCategoryLabel(transaction.category)} ·{" "}
+                      {transaction.bank}
+                    </span>
+                  </div>
                 </div>
-                <div className="operation-row__main">
-                  <strong className="operation-row__title">
-                    {transaction.description ||
-                      getCategoryLabel(transaction.category)}
+
+                <KaspiBankCenterBadge bank={transaction.bank} />
+
+                <div className="operation-row__right">
+                  <time
+                    className="operation-row__date"
+                    dateTime={transaction.date}
+                  >
+                    {formatDisplayDate(transaction.date)}
+                  </time>
+                  <strong
+                    className={`operation-row__amount operation-row__amount--${
+                      transaction.amount >= 0 ? "green" : "red"
+                    }`}
+                  >
+                    {formatMoney(transaction.amount)}
                   </strong>
-                  <span className="operation-row__tag">
-                    {getCategoryLabel(transaction.category)} ·{" "}
-                    {transaction.bank}
-                  </span>
                 </div>
-                <time
-                  className="operation-row__date"
-                  dateTime={transaction.date}
-                >
-                  {formatDisplayDate(transaction.date)}
-                </time>
-                <strong
-                  className={`operation-row__amount operation-row__amount--${
-                    transaction.amount >= 0 ? "green" : "red"
-                  }`}
-                >
-                  {formatMoney(transaction.amount)}
-                </strong>
               </article>
             ))}
           </div>

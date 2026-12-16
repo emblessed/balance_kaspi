@@ -57,6 +57,8 @@ const CATEGORY_META: Record<string, CategoryMeta> = {
   income: { label: 'Доходы', color: '#10b981' },
   transfer: { label: 'Перевод', color: '#0ea5e9' },
   transfers: { label: 'Перевод', color: '#0ea5e9' },
+  credits: { label: 'Кредиты', color: '#7c3aed' },
+  credit: { label: 'Кредиты', color: '#7c3aed' },
   withdrawal: { label: 'Снятие наличных', color: '#64748b' },
   refund: { label: 'Возврат', color: '#f43f5e' },
   qr: { label: 'QR', color: '#f14635' },
@@ -84,6 +86,10 @@ const CATEGORY_TRANSLATIONS: Record<string, string> = {
   income: 'Доходы',
   transfer: 'Перевод',
   transfers: 'Перевод',
+  credits: 'Кредиты',
+  credit: 'Кредиты',
+  loan: 'Кредиты',
+  loans: 'Кредиты',
   withdrawal: 'Снятие наличных',
   withdraw: 'Снятие наличных',
   refund: 'Возврат',
@@ -117,6 +123,7 @@ const normalizeCategoryKey = (transaction: Transaction) => {
 
   if (!normalized) return 'other';
   if (normalized.includes('зарп') || normalized.includes('salary') || normalized.includes('payroll')) return 'salary';
+  if (normalized === 'credits' || normalized === 'credit' || normalized.includes('кредит')) return 'credits';
   if (normalized.includes('перев') || normalized.includes('transfer')) return 'transfers';
   if (normalized.includes('withdrawal') || normalized.includes('withdraw') || normalized.includes('сняти')) return 'withdrawal';
   if (normalized.includes('refund') || normalized.includes('возврат')) return 'refund';

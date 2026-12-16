@@ -238,7 +238,7 @@ const MainPage = ({
         )}
       </section>
 
-      <main className="dashboard-grid">
+      <main className="dashboard-grid main-dashboard-grid">
         <div className="left-stack">
           <CashFlowChart transactions={transactions} />
           <OperationsList

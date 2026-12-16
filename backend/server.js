@@ -207,6 +207,10 @@ const CATEGORY_LABELS = {
   insurance: 'Страхование',
   tax: 'Налоги',
   taxes: 'Налоги',
+  credits: 'Кредиты',
+  credit: 'Кредиты',
+  loan: 'Кредиты',
+  loans: 'Кредиты',
   fees: 'Комиссии',
   fee: 'Комиссии',
   qr: 'QR',
@@ -267,8 +271,17 @@ const getCategoryLimitsDto = (family) => {
   return normalizeCategoryLimits(family?.categoryLimits || []);
 };
 
-const formatUploadSummaryMessage = (savedCount, skippedCount, isFamily = false) => {
+const formatUploadSummaryMessage = (
+  savedCount,
+  skippedCount,
+  isFamily = false,
+  updatedCount = 0
+) => {
   const prefix = isFamily ? 'Семейная выписка обработана' : 'Выписка обработана';
+
+  if (savedCount === 0 && updatedCount > 0) {
+    return `${prefix}: новых операций нет, обновлены категории у ${updatedCount} операций (дублей пропущено — ${skippedCount})`;
+  }
 
   if (savedCount === 0 && skippedCount > 0) {
     return `${prefix}: новых операций нет, пропущено дублей — ${skippedCount}`;
@@ -296,9 +309,15 @@ app.post('/api/transactions/upload-pdf', auth, upload.single('file'), async (req
     removeUploadedFile(req.file);
 
     res.status(200).json({
-      message: formatUploadSummaryMessage(scanResult.savedCount, scanResult.skippedCount, false),
+      message: formatUploadSummaryMessage(
+        scanResult.savedCount,
+        scanResult.skippedCount,
+        false,
+        scanResult.updatedCount
+      ),
       count: scanResult.savedCount,
       addedCount: scanResult.savedCount,
+      updatedCount: scanResult.updatedCount || 0,
       skippedCount: scanResult.skippedCount,
       totalParsed: scanResult.totalParsed,
       scope: 'personal',
@@ -459,9 +478,15 @@ app.post('/api/family/transactions/upload-pdf', auth, upload.single('file'), asy
     removeUploadedFile(req.file);
 
     res.status(200).json({
-      message: formatUploadSummaryMessage(scanResult.savedCount, scanResult.skippedCount, true),
+      message: formatUploadSummaryMessage(
+        scanResult.savedCount,
+        scanResult.skippedCount,
+        true,
+        scanResult.updatedCount
+      ),
       count: scanResult.savedCount,
       addedCount: scanResult.savedCount,
+      updatedCount: scanResult.updatedCount || 0,
       skippedCount: scanResult.skippedCount,
       totalParsed: scanResult.totalParsed,
       scope: 'family',
@@ -643,7 +668,7 @@ const buildTransactionFingerprint = (tx) => {
 
 async function deduplicateStatementTransactions(allTransactions, context) {
   if (allTransactions.length === 0) {
-    return { transactionsToInsert: [], skippedCount: 0 };
+    return { transactionsToInsert: [], skippedCount: 0, updatedCount: 0 };
   }
 
   let minTime = Infinity;
@@ -660,7 +685,7 @@ async function deduplicateStatementTransactions(allTransactions, context) {
     $lte: new Date(maxTime + 86399999),
   };
 
-  const projection = 'date amount category commentary bank';
+  const projection = '_id date amount category categoryInfo commentary bank';
   let existingDocs = [];
 
   if (context.scope === 'family' && context.familyId) {
@@ -682,14 +707,14 @@ async function deduplicateStatementTransactions(allTransactions, context) {
         .lean(),
     ]);
 
-    existingDocs =
-      existingFamilyDocs.length === 0
-        ? existingPersonalDocs
-        : existingPersonalDocs.length === 0
-          ? existingFamilyDocs
-          : existingFamilyDocs.concat(existingPersonalDocs);
+    for (let i = 0; i < existingFamilyDocs.length; i += 1) {
+      existingDocs.push({ doc: existingFamilyDocs[i], model: FamilyTransaction });
+    }
+    for (let i = 0; i < existingPersonalDocs.length; i += 1) {
+      existingDocs.push({ doc: existingPersonalDocs[i], model: Transaction });
+    }
   } else {
-    existingDocs = await context.model
+    const foundDocs = await context.model
       .find({
         userId: context.userId,
         bank: context.bankLabel,
@@ -697,39 +722,72 @@ async function deduplicateStatementTransactions(allTransactions, context) {
       })
       .select(projection)
       .lean();
+
+    for (let i = 0; i < foundDocs.length; i += 1) {
+      existingDocs.push({ doc: foundDocs[i], model: context.model });
+    }
   }
 
   if (existingDocs.length === 0) {
     return {
       transactionsToInsert: allTransactions,
       skippedCount: 0,
+      updatedCount: 0,
     };
   }
 
-  const existingCounts = new Map();
+  const existingBuckets = new Map();
 
   for (let i = 0; i < existingDocs.length; i += 1) {
-    const fp = buildTransactionFingerprint(existingDocs[i]);
-    existingCounts.set(fp, (existingCounts.get(fp) || 0) + 1);
+    const entry = existingDocs[i];
+    const fp = buildTransactionFingerprint(entry.doc);
+    const bucket = existingBuckets.get(fp);
+    if (bucket) {
+      bucket.push(entry);
+    } else {
+      existingBuckets.set(fp, [entry]);
+    }
   }
 
   const transactionsToInsert = [];
+  const updatesByModel = new Map();
   let skippedCount = 0;
+  let updatedCount = 0;
 
   for (let i = 0; i < allTransactions.length; i += 1) {
     const candidate = allTransactions[i];
     const fp = buildTransactionFingerprint(candidate);
-    const remainingExisting = existingCounts.get(fp) || 0;
+    const bucket = existingBuckets.get(fp);
 
-    if (remainingExisting > 0) {
-      existingCounts.set(fp, remainingExisting - 1);
+    if (bucket && bucket.length > 0) {
+      const matched = bucket.shift();
       skippedCount += 1;
+
+      if (matched.doc._id && matched.doc.categoryInfo !== candidate.categoryInfo) {
+        const ops = updatesByModel.get(matched.model) || [];
+        ops.push({
+          updateOne: {
+            filter: { _id: matched.doc._id },
+            update: { $set: { categoryInfo: candidate.categoryInfo } },
+          },
+        });
+        updatesByModel.set(matched.model, ops);
+        updatedCount += 1;
+      }
     } else {
       transactionsToInsert.push(candidate);
     }
   }
 
-  return { transactionsToInsert, skippedCount };
+  if (updatesByModel.size > 0) {
+    const bulkPromises = [];
+    for (const [ModelRef, ops] of updatesByModel.entries()) {
+      bulkPromises.push(ModelRef.bulkWrite(ops, { ordered: false }));
+    }
+    await Promise.all(bulkPromises);
+  }
+
+  return { transactionsToInsert, skippedCount, updatedCount };
 }
 
 async function aboutTransaction(pagesData, bankName, userId, options = {}) {
@@ -796,21 +854,20 @@ async function aboutTransaction(pagesData, bankName, userId, options = {}) {
     return { savedCount: 0, skippedCount: 0, totalParsed: 0 };
   }
 
-  const { transactionsToInsert, skippedCount } = await deduplicateStatementTransactions(
-    allTransactions,
-    {
+  const { transactionsToInsert, skippedCount, updatedCount } =
+    await deduplicateStatementTransactions(allTransactions, {
       model: TransactionModel,
       scope,
       userId: normalizedUserId,
       familyId: normalizedExtraFields.familyId,
       bankLabel,
-    }
-  );
+    });
 
   if (transactionsToInsert.length === 0) {
     return {
       savedCount: 0,
       skippedCount,
+      updatedCount,
       totalParsed,
     };
   }
@@ -830,11 +887,12 @@ async function aboutTransaction(pagesData, bankName, userId, options = {}) {
           ? insertResult.length
           : transactionsToInsert.length;
     console.log(
-      `✅ Сохранено новых транзакций: ${savedCount}, пропущено дублей: ${skippedCount}`
+      `✅ Сохранено новых транзакций: ${savedCount}, обновлено категорий: ${updatedCount}, пропущено дублей: ${skippedCount}`
     );
     return {
       savedCount,
       skippedCount,
+      updatedCount,
       totalParsed,
     };
   } catch (err) {
@@ -844,6 +902,7 @@ async function aboutTransaction(pagesData, bankName, userId, options = {}) {
       return {
         savedCount: partialSaved,
         skippedCount,
+        updatedCount,
         totalParsed,
       };
     }

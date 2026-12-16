@@ -19,6 +19,10 @@ const UTILITIES_RE = /коммунал|энерго|водоканал|тепл�
 const HOME_RE = /дом|мебель|строй|leroy|леруа|хозмаг/;
 const SERVICES_RE = /услуг|сервис|нотариус|печать|фото/;
 const SHOPPING_RE = /wildberries|ozon|aliexpress|kaspi магазин|шопинг|покупк/;
+const CREDITS_DETAIL_RE =
+  /kaspi\s*кредит|оплата.*кредит|погашени.*кредит|кредит\s*наличн|kaspi\s*red|рассрочк/;
+const FEES_DETAIL_RE =
+  /комисси|годов.*обслуживан|обслуживан.*карт|абонентск.*плат/;
 
 function identifyBank(docItems) {
   let bank = 'не определен';
@@ -77,7 +81,6 @@ function categoryTransform(bankCategory, commentary = '', amount = 0) {
   const opLower = String(bankCategory || '').toLowerCase().trim();
   const detLower = String(commentary || '').toLowerCase().trim();
 
-  // 1. Положительные суммы — ДОХОДЫ (никогда не могут быть расходами/покупками/снятием)
   if (amount > 0) {
     if (
       detLower.includes('зарплат') ||
@@ -86,14 +89,19 @@ function categoryTransform(bankCategory, commentary = '', amount = 0) {
     ) {
       return 'salary';
     }
-    if (detLower.includes('возврат') || opLower.includes('возврат')) {
+    if (
+      detLower.includes('возврат') ||
+      opLower.includes('возврат') ||
+      opLower.includes('покупк')
+    ) {
       return 'refund';
     }
-    // Пополнение наличными через банкомат
+    if (opLower.includes('зачислени') && opLower.includes('кредит')) {
+      return 'credits';
+    }
     if (detLower.includes('банкомат') || detLower.includes('наличн')) {
       return 'cash';
     }
-    // Входящие переводы с карты или от физлиц
     if (
       opLower.includes('перевод') ||
       detLower.includes('перевод') ||
@@ -104,16 +112,29 @@ function categoryTransform(bankCategory, commentary = '', amount = 0) {
     return 'income';
   }
 
+  if (
+    detLower.includes('возврат') ||
+    opLower.includes('возврат') ||
+    opLower.includes('пополнен')
+  ) {
+    return 'refund';
+  }
 
   if (opLower.includes('сняти') || detLower.includes('снятие')) {
     return 'withdrawal';
   }
 
-  if (
-    detLower.includes('комисси') ||
-    (opLower.includes('разное') && detLower.includes('комис'))
-  ) {
+  if (opLower.includes('разное') || FEES_DETAIL_RE.test(detLower)) {
     return 'fees';
+  }
+
+  if (
+    opLower.includes('свой счет') ||
+    opLower.includes('свои счет') ||
+    opLower.includes('кредит') ||
+    CREDITS_DETAIL_RE.test(detLower)
+  ) {
+    return 'credits';
   }
 
   if (opLower.includes('перевод')) {
