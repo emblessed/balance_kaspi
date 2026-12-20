@@ -59,16 +59,6 @@ function parseMoneyToNumber(str) {
   return parseFloat(cleanStr) || 0;
 }
 
-function formatMoney(val) {
-  if (!val) return null;
-  return String(val)
-    .replace(WHITESPACE_RE, '')
-    .replace(',', '.')
-    .replace('+', '')
-    .trim();
-}
-
-
 function parseDate(dateStr) {
   if (!dateStr) return new Date();
   const [day, month, shortYear] = dateStr.split('.');
@@ -281,84 +271,10 @@ function parseKaspiPageRows(pageItems, pageNum) {
   return rows;
 }
 
-
-function findDateByOccurrence(items, target) {
-  const datePattern = /\d{2}\.\d{2}\.\d{2}/;
-  let count = 0;
-  for (let i = 0; i < items.length; i += 1) {
-    const val = items[i].str ? items[i].str.trim() : '';
-    if (datePattern.test(val)) {
-      count += 1;
-      if (count === target) return { item: items[i], index: i };
-    }
-  }
-  return null;
-}
-
-function findMoney(items, target) {
-  const moneyPattern = /^[+-]?\s*\d{1,3}(?:\s\d{3})*,\d{2}\s*[T₸]?$/;
-  let count = 0;
-  for (let i = 0; i < items.length; i += 1) {
-    const val = items[i].str ? items[i].str.trim() : '';
-    if (moneyPattern.test(val)) {
-      count += 1;
-      if (count === target) {
-        return {
-          amount: formatMoney(val),
-          balance: null,
-        };
-      }
-    }
-  }
-  return null;
-}
-
-function findCategory(items, target) {
-  const kaspiOperations = ['Покупка', 'Пополнение', 'Перевод', 'Разное', 'Снятие'];
-  let count = 0;
-  for (let i = 0; i < items.length; i += 1) {
-    const val = items[i].str ? items[i].str.trim() : '';
-    if (kaspiOperations.some((op) => val.includes(op))) {
-      count += 1;
-      if (count === target) return val;
-    }
-  }
-  return 'Категория не определена';
-}
-
-function findCommentary(items, target) {
-  const kaspiOperations = ['Покупка', 'Пополнение', 'Перевод', 'Разное', 'Снятие'];
-  let count = 0;
-  for (let i = 0; i < items.length; i += 1) {
-    const val = items[i].str ? items[i].str.trim() : '';
-    if (kaspiOperations.some((op) => val.includes(op))) {
-      count += 1;
-      if (count === target) {
-        for (let j = i + 1; j < items.length; j += 1) {
-          const detailVal = items[j].str ? items[j].str.trim() : '';
-          if (
-            detailVal.length > 0 &&
-            !detailVal.match(/^[T₸]$/) &&
-            !detailVal.match(/^[+-]?\d/)
-          ) {
-            return detailVal;
-          }
-        }
-      }
-    }
-  }
-  return null;
-}
-
 module.exports = {
   identifyBank,
   parseMoneyToNumber,
-  formatMoney,
   parseDate,
-  findDateByOccurrence,
-  findMoney,
-  findCategory,
-  findCommentary,
   categoryTransform,
   parseKaspiPageRows,
 };
